@@ -1,0 +1,828 @@
+[
+ {
+  "device": "aaaaaaaa-0000-4000-8000-000000000001",
+  "expectApply": [],
+  "expectWinners": [
+   {
+    "by": "aaaaaaaa-0000-4000-8000-000000000001",
+    "data": {
+     "hostname": "1.2.3.4",
+     "label": "Contabo",
+     "port": 22
+    },
+    "deleted": false,
+    "id": "11111111-1111-4111-8111-111111111111",
+    "kind": "host",
+    "updatedAt": 1765612800000
+   }
+  ],
+  "kinds": [
+   "host",
+   "group",
+   "key",
+   "identity",
+   "snippet",
+   "forward",
+   "known",
+   "settings"
+  ],
+  "ledger": [],
+  "local": {
+   "host/11111111-1111-4111-8111-111111111111": {
+    "hostname": "1.2.3.4",
+    "label": "Contabo",
+    "port": 22
+   }
+  },
+  "name": "new local item is stamped now",
+  "now": 1765612800000,
+  "present": [
+   "host/11111111-1111-4111-8111-111111111111"
+  ],
+  "remotes": []
+ },
+ {
+  "device": "aaaaaaaa-0000-4000-8000-000000000001",
+  "expectApply": [],
+  "expectWinners": [
+   {
+    "by": "bbbbbbbb-0000-4000-8000-000000000002",
+    "data": {
+     "hostname": "1.2.3.4",
+     "label": "Contabo",
+     "port": 22
+    },
+    "deleted": false,
+    "id": "11111111-1111-4111-8111-111111111111",
+    "kind": "host",
+    "updatedAt": 1765000000000
+   }
+  ],
+  "kinds": [
+   "host",
+   "group",
+   "key",
+   "identity",
+   "snippet",
+   "forward",
+   "known",
+   "settings"
+  ],
+  "ledger": [
+   {
+    "by": "bbbbbbbb-0000-4000-8000-000000000002",
+    "data": {
+     "hostname": "1.2.3.4",
+     "label": "Contabo",
+     "port": 22
+    },
+    "deleted": false,
+    "id": "11111111-1111-4111-8111-111111111111",
+    "kind": "host",
+    "updatedAt": 1765000000000
+   }
+  ],
+  "local": {
+   "host/11111111-1111-4111-8111-111111111111": {
+    "hostname": "1.2.3.4",
+    "label": "Contabo",
+    "port": 22
+   }
+  },
+  "name": "unchanged local item keeps ledger time",
+  "now": 1765612800000,
+  "present": [
+   "host/11111111-1111-4111-8111-111111111111"
+  ],
+  "remotes": []
+ },
+ {
+  "device": "aaaaaaaa-0000-4000-8000-000000000001",
+  "expectApply": [],
+  "expectWinners": [
+   {
+    "by": "aaaaaaaa-0000-4000-8000-000000000001",
+    "data": {
+     "hostname": "1.2.3.4",
+     "label": "Contabo VPS",
+     "port": 22
+    },
+    "deleted": false,
+    "id": "11111111-1111-4111-8111-111111111111",
+    "kind": "host",
+    "updatedAt": 1765612800000
+   }
+  ],
+  "kinds": [
+   "host",
+   "group",
+   "key",
+   "identity",
+   "snippet",
+   "forward",
+   "known",
+   "settings"
+  ],
+  "ledger": [
+   {
+    "by": "bbbbbbbb-0000-4000-8000-000000000002",
+    "data": {
+     "hostname": "1.2.3.4",
+     "label": "Contabo",
+     "port": 22
+    },
+    "deleted": false,
+    "id": "11111111-1111-4111-8111-111111111111",
+    "kind": "host",
+    "updatedAt": 1765000000000
+   }
+  ],
+  "local": {
+   "host/11111111-1111-4111-8111-111111111111": {
+    "hostname": "1.2.3.4",
+    "label": "Contabo VPS",
+    "port": 22
+   }
+  },
+  "name": "local edit beats older remote",
+  "now": 1765612800000,
+  "present": [
+   "host/11111111-1111-4111-8111-111111111111"
+  ],
+  "remotes": [
+   {
+    "by": "bbbbbbbb-0000-4000-8000-000000000002",
+    "data": {
+     "hostname": "1.2.3.4",
+     "label": "Contabo",
+     "port": 22
+    },
+    "deleted": false,
+    "id": "11111111-1111-4111-8111-111111111111",
+    "kind": "host",
+    "updatedAt": 1765000000000
+   }
+  ]
+ },
+ {
+  "device": "aaaaaaaa-0000-4000-8000-000000000001",
+  "expectApply": [
+   "host/11111111-1111-4111-8111-111111111111"
+  ],
+  "expectWinners": [
+   {
+    "by": "bbbbbbbb-0000-4000-8000-000000000002",
+    "data": {
+     "hostname": "1.2.3.4",
+     "label": "Contabo VPS",
+     "port": 22
+    },
+    "deleted": false,
+    "id": "11111111-1111-4111-8111-111111111111",
+    "kind": "host",
+    "updatedAt": 1765000000005
+   }
+  ],
+  "kinds": [
+   "host",
+   "group",
+   "key",
+   "identity",
+   "snippet",
+   "forward",
+   "known",
+   "settings"
+  ],
+  "ledger": [
+   {
+    "by": "aaaaaaaa-0000-4000-8000-000000000001",
+    "data": {
+     "hostname": "1.2.3.4",
+     "label": "Contabo",
+     "port": 22
+    },
+    "deleted": false,
+    "id": "11111111-1111-4111-8111-111111111111",
+    "kind": "host",
+    "updatedAt": 1765000000000
+   }
+  ],
+  "local": {
+   "host/11111111-1111-4111-8111-111111111111": {
+    "hostname": "1.2.3.4",
+    "label": "Contabo",
+    "port": 22
+   }
+  },
+  "name": "remote edit applies when local unchanged",
+  "now": 1765612800000,
+  "present": [
+   "host/11111111-1111-4111-8111-111111111111"
+  ],
+  "remotes": [
+   {
+    "by": "bbbbbbbb-0000-4000-8000-000000000002",
+    "data": {
+     "hostname": "1.2.3.4",
+     "label": "Contabo VPS",
+     "port": 22
+    },
+    "deleted": false,
+    "id": "11111111-1111-4111-8111-111111111111",
+    "kind": "host",
+    "updatedAt": 1765000000005
+   }
+  ]
+ },
+ {
+  "device": "aaaaaaaa-0000-4000-8000-000000000001",
+  "expectApply": [
+   "host/11111111-1111-4111-8111-111111111111"
+  ],
+  "expectWinners": [
+   {
+    "by": "bbbbbbbb-0000-4000-8000-000000000002",
+    "data": {
+     "hostname": "1.2.3.4",
+     "label": "Contabo VPS",
+     "port": 22
+    },
+    "deleted": false,
+    "id": "11111111-1111-4111-8111-111111111111",
+    "kind": "host",
+    "updatedAt": 1765000000000
+   }
+  ],
+  "kinds": [
+   "host",
+   "group",
+   "key",
+   "identity",
+   "snippet",
+   "forward",
+   "known",
+   "settings"
+  ],
+  "ledger": [],
+  "local": {
+   "host/11111111-1111-4111-8111-111111111111": {
+    "hostname": "1.2.3.4",
+    "label": "Contabo",
+    "port": 22
+   }
+  },
+  "name": "new device: remote copy wins over local copy with no ledger",
+  "now": 1765612800000,
+  "present": [
+   "host/11111111-1111-4111-8111-111111111111"
+  ],
+  "remotes": [
+   {
+    "by": "bbbbbbbb-0000-4000-8000-000000000002",
+    "data": {
+     "hostname": "1.2.3.4",
+     "label": "Contabo VPS",
+     "port": 22
+    },
+    "deleted": false,
+    "id": "11111111-1111-4111-8111-111111111111",
+    "kind": "host",
+    "updatedAt": 1765000000000
+   }
+  ]
+ },
+ {
+  "device": "aaaaaaaa-0000-4000-8000-000000000001",
+  "expectApply": [],
+  "expectWinners": [
+   {
+    "by": "aaaaaaaa-0000-4000-8000-000000000001",
+    "deleted": true,
+    "id": "11111111-1111-4111-8111-111111111111",
+    "kind": "host",
+    "updatedAt": 1765612800000
+   }
+  ],
+  "kinds": [
+   "host",
+   "group",
+   "key",
+   "identity",
+   "snippet",
+   "forward",
+   "known",
+   "settings"
+  ],
+  "ledger": [
+   {
+    "by": "aaaaaaaa-0000-4000-8000-000000000001",
+    "data": {
+     "hostname": "1.2.3.4",
+     "label": "Contabo",
+     "port": 22
+    },
+    "deleted": false,
+    "id": "11111111-1111-4111-8111-111111111111",
+    "kind": "host",
+    "updatedAt": 1765000000000
+   }
+  ],
+  "local": {},
+  "name": "local delete becomes tombstone",
+  "now": 1765612800000,
+  "present": [],
+  "remotes": [
+   {
+    "by": "aaaaaaaa-0000-4000-8000-000000000001",
+    "data": {
+     "hostname": "1.2.3.4",
+     "label": "Contabo",
+     "port": 22
+    },
+    "deleted": false,
+    "id": "11111111-1111-4111-8111-111111111111",
+    "kind": "host",
+    "updatedAt": 1765000000000
+   }
+  ]
+ },
+ {
+  "device": "aaaaaaaa-0000-4000-8000-000000000001",
+  "expectApply": [
+   "host/11111111-1111-4111-8111-111111111111"
+  ],
+  "expectWinners": [
+   {
+    "by": "bbbbbbbb-0000-4000-8000-000000000002",
+    "deleted": true,
+    "id": "11111111-1111-4111-8111-111111111111",
+    "kind": "host",
+    "updatedAt": 1765000000001
+   }
+  ],
+  "kinds": [
+   "host",
+   "group",
+   "key",
+   "identity",
+   "snippet",
+   "forward",
+   "known",
+   "settings"
+  ],
+  "ledger": [
+   {
+    "by": "aaaaaaaa-0000-4000-8000-000000000001",
+    "data": {
+     "hostname": "1.2.3.4",
+     "label": "Contabo",
+     "port": 22
+    },
+    "deleted": false,
+    "id": "11111111-1111-4111-8111-111111111111",
+    "kind": "host",
+    "updatedAt": 1765000000000
+   }
+  ],
+  "local": {
+   "host/11111111-1111-4111-8111-111111111111": {
+    "hostname": "1.2.3.4",
+    "label": "Contabo",
+    "port": 22
+   }
+  },
+  "name": "remote tombstone deletes local",
+  "now": 1765612800000,
+  "present": [
+   "host/11111111-1111-4111-8111-111111111111"
+  ],
+  "remotes": [
+   {
+    "by": "bbbbbbbb-0000-4000-8000-000000000002",
+    "deleted": true,
+    "id": "11111111-1111-4111-8111-111111111111",
+    "kind": "host",
+    "updatedAt": 1765000000001
+   }
+  ]
+ },
+ {
+  "device": "aaaaaaaa-0000-4000-8000-000000000001",
+  "expectApply": [
+   "host/11111111-1111-4111-8111-111111111111"
+  ],
+  "expectWinners": [
+   {
+    "by": "bbbbbbbb-0000-4000-8000-000000000002",
+    "deleted": true,
+    "id": "11111111-1111-4111-8111-111111111111",
+    "kind": "host",
+    "updatedAt": 1765000000000
+   }
+  ],
+  "kinds": [
+   "host",
+   "group",
+   "key",
+   "identity",
+   "snippet",
+   "forward",
+   "known",
+   "settings"
+  ],
+  "ledger": [
+   {
+    "by": "aaaaaaaa-0000-4000-8000-000000000001",
+    "data": {
+     "hostname": "1.2.3.4",
+     "label": "Contabo",
+     "port": 22
+    },
+    "deleted": false,
+    "id": "11111111-1111-4111-8111-111111111111",
+    "kind": "host",
+    "updatedAt": 1765000000000
+   }
+  ],
+  "local": {
+   "host/11111111-1111-4111-8111-111111111111": {
+    "hostname": "1.2.3.4",
+    "label": "Contabo",
+    "port": 22
+   }
+  },
+  "name": "tie: tombstone beats live",
+  "now": 1765612800000,
+  "present": [
+   "host/11111111-1111-4111-8111-111111111111"
+  ],
+  "remotes": [
+   {
+    "by": "bbbbbbbb-0000-4000-8000-000000000002",
+    "deleted": true,
+    "id": "11111111-1111-4111-8111-111111111111",
+    "kind": "host",
+    "updatedAt": 1765000000000
+   }
+  ]
+ },
+ {
+  "device": "aaaaaaaa-0000-4000-8000-000000000001",
+  "expectApply": [
+   "host/11111111-1111-4111-8111-111111111111"
+  ],
+  "expectWinners": [
+   {
+    "by": "cccccccc-0000-4000-8000-000000000003",
+    "data": {
+     "hostname": "1.2.3.4",
+     "label": "Contabo VPS",
+     "port": 22
+    },
+    "deleted": false,
+    "id": "11111111-1111-4111-8111-111111111111",
+    "kind": "host",
+    "updatedAt": 1765000000000
+   }
+  ],
+  "kinds": [
+   "host",
+   "group",
+   "key",
+   "identity",
+   "snippet",
+   "forward",
+   "known",
+   "settings"
+  ],
+  "ledger": [
+   {
+    "by": "aaaaaaaa-0000-4000-8000-000000000001",
+    "data": {
+     "hostname": "1.2.3.4",
+     "label": "Contabo",
+     "port": 22
+    },
+    "deleted": false,
+    "id": "11111111-1111-4111-8111-111111111111",
+    "kind": "host",
+    "updatedAt": 1765000000000
+   }
+  ],
+  "local": {
+   "host/11111111-1111-4111-8111-111111111111": {
+    "hostname": "1.2.3.4",
+    "label": "Contabo",
+    "port": 22
+   }
+  },
+  "name": "tie: larger by wins",
+  "now": 1765612800000,
+  "present": [
+   "host/11111111-1111-4111-8111-111111111111"
+  ],
+  "remotes": [
+   {
+    "by": "cccccccc-0000-4000-8000-000000000003",
+    "data": {
+     "hostname": "1.2.3.4",
+     "label": "Contabo VPS",
+     "port": 22
+    },
+    "deleted": false,
+    "id": "11111111-1111-4111-8111-111111111111",
+    "kind": "host",
+    "updatedAt": 1765000000000
+   },
+   {
+    "by": "bbbbbbbb-0000-4000-8000-000000000002",
+    "data": {
+     "hostname": "x",
+     "label": "B",
+     "port": 1
+    },
+    "deleted": false,
+    "id": "11111111-1111-4111-8111-111111111111",
+    "kind": "host",
+    "updatedAt": 1765000000000
+   }
+  ]
+ },
+ {
+  "device": "aaaaaaaa-0000-4000-8000-000000000001",
+  "expectApply": [],
+  "expectWinners": [
+   {
+    "by": "bbbbbbbb-0000-4000-8000-000000000002",
+    "data": {
+     "future": [
+      1,
+      2
+     ],
+     "hostname": "1.2.3.4",
+     "label": "Contabo",
+     "port": 22
+    },
+    "deleted": false,
+    "id": "11111111-1111-4111-8111-111111111111",
+    "kind": "host",
+    "updatedAt": 1765000000000
+   }
+  ],
+  "kinds": [
+   "host",
+   "group",
+   "key",
+   "identity",
+   "snippet",
+   "forward",
+   "known",
+   "settings"
+  ],
+  "ledger": [
+   {
+    "by": "bbbbbbbb-0000-4000-8000-000000000002",
+    "data": {
+     "future": [
+      1,
+      2
+     ],
+     "hostname": "1.2.3.4",
+     "label": "Contabo",
+     "port": 22
+    },
+    "deleted": false,
+    "id": "11111111-1111-4111-8111-111111111111",
+    "kind": "host",
+    "updatedAt": 1765000000000
+   }
+  ],
+  "local": {
+   "host/11111111-1111-4111-8111-111111111111": {
+    "hostname": "1.2.3.4",
+    "label": "Contabo",
+    "port": 22
+   }
+  },
+  "name": "unknown data keys kept",
+  "now": 1765612800000,
+  "present": [
+   "host/11111111-1111-4111-8111-111111111111"
+  ],
+  "remotes": []
+ },
+ {
+  "device": "aaaaaaaa-0000-4000-8000-000000000001",
+  "expectApply": [],
+  "expectWinners": [
+   {
+    "by": "bbbbbbbb-0000-4000-8000-000000000002",
+    "data": {
+     "text": "hi"
+    },
+    "deleted": false,
+    "id": "x",
+    "kind": "vaultnote",
+    "updatedAt": 1765000000000
+   }
+  ],
+  "kinds": [
+   "host",
+   "group",
+   "key",
+   "identity",
+   "snippet",
+   "forward",
+   "known",
+   "settings"
+  ],
+  "ledger": [
+   {
+    "by": "bbbbbbbb-0000-4000-8000-000000000002",
+    "data": {
+     "text": "hi"
+    },
+    "deleted": false,
+    "id": "x",
+    "kind": "vaultnote",
+    "updatedAt": 1765000000000
+   }
+  ],
+  "local": {},
+  "name": "unknown kind kept and not applied",
+  "now": 1765612800000,
+  "present": [],
+  "remotes": []
+ },
+ {
+  "device": "aaaaaaaa-0000-4000-8000-000000000001",
+  "expectApply": [],
+  "expectWinners": [
+   {
+    "by": "aaaaaaaa-0000-4000-8000-000000000001",
+    "data": {
+     "label": "k"
+    },
+    "deleted": false,
+    "id": "33333333-3333-4333-8333-333333333333",
+    "kind": "key",
+    "updatedAt": 1765000000000
+   }
+  ],
+  "kinds": [
+   "host",
+   "group",
+   "key",
+   "identity",
+   "snippet",
+   "forward",
+   "known",
+   "settings"
+  ],
+  "ledger": [
+   {
+    "by": "aaaaaaaa-0000-4000-8000-000000000001",
+    "data": {
+     "label": "k"
+    },
+    "deleted": false,
+    "id": "33333333-3333-4333-8333-333333333333",
+    "kind": "key",
+    "updatedAt": 1765000000000
+   }
+  ],
+  "local": {},
+  "name": "present but unsyncable key not tombstoned",
+  "now": 1765612800000,
+  "present": [
+   "key/33333333-3333-4333-8333-333333333333"
+  ],
+  "remotes": []
+ },
+ {
+  "device": "aaaaaaaa-0000-4000-8000-000000000001",
+  "expectApply": [],
+  "expectWinners": [],
+  "kinds": [
+   "host",
+   "group",
+   "key",
+   "identity",
+   "snippet",
+   "forward",
+   "known",
+   "settings"
+  ],
+  "ledger": [
+   {
+    "by": "bbbbbbbb-0000-4000-8000-000000000002",
+    "deleted": true,
+    "id": "22222222-2222-4222-8222-222222222222",
+    "kind": "host",
+    "updatedAt": 1750060799999
+   }
+  ],
+  "local": {},
+  "name": "old tombstone pruned",
+  "now": 1765612800000,
+  "present": [],
+  "remotes": []
+ },
+ {
+  "device": "aaaaaaaa-0000-4000-8000-000000000001",
+  "expectApply": [
+   "snippet/22222222-2222-4222-8222-222222222222"
+  ],
+  "expectWinners": [
+   {
+    "by": "bbbbbbbb-0000-4000-8000-000000000002",
+    "data": {
+     "name": "df",
+     "package": "",
+     "script": "df -h"
+    },
+    "deleted": false,
+    "id": "22222222-2222-4222-8222-222222222222",
+    "kind": "snippet",
+    "updatedAt": 1765000000000
+   }
+  ],
+  "kinds": [
+   "host",
+   "group",
+   "key",
+   "identity",
+   "snippet",
+   "forward",
+   "known",
+   "settings"
+  ],
+  "ledger": [],
+  "local": {},
+  "name": "remote new item applied",
+  "now": 1765612800000,
+  "present": [],
+  "remotes": [
+   {
+    "by": "bbbbbbbb-0000-4000-8000-000000000002",
+    "data": {
+     "name": "df",
+     "package": "",
+     "script": "df -h"
+    },
+    "deleted": false,
+    "id": "22222222-2222-4222-8222-222222222222",
+    "kind": "snippet",
+    "updatedAt": 1765000000000
+   }
+  ]
+ },
+ {
+  "device": "aaaaaaaa-0000-4000-8000-000000000001",
+  "expectApply": [],
+  "expectWinners": [
+   {
+    "by": "bbbbbbbb-0000-4000-8000-000000000002",
+    "data": {
+     "keyId": null,
+     "label": "me",
+     "password": null,
+     "username": "root"
+    },
+    "deleted": false,
+    "id": "33333333-3333-4333-8333-333333333333",
+    "kind": "identity",
+    "updatedAt": 1765000000000
+   }
+  ],
+  "kinds": [
+   "host",
+   "group",
+   "key",
+   "snippet",
+   "forward",
+   "known",
+   "settings"
+  ],
+  "ledger": [
+   {
+    "by": "bbbbbbbb-0000-4000-8000-000000000002",
+    "data": {
+     "keyId": null,
+     "label": "me",
+     "password": null,
+     "username": "root"
+    },
+    "deleted": false,
+    "id": "33333333-3333-4333-8333-333333333333",
+    "kind": "identity",
+    "updatedAt": 1765000000000
+   }
+  ],
+  "local": {},
+  "name": "app without identities keeps identity records",
+  "now": 1765612800000,
+  "present": [],
+  "remotes": []
+ }
+]

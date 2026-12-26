@@ -11,10 +11,11 @@ struct SFTPItem: Identifiable, Hashable {
 @MainActor final class SFTPModel: ObservableObject {
     @Published var path = "."
     @Published var items: [SFTPItem] = []
-    @Published var busy = false
+    @Published var busy = false { didSet { if closing && !busy { close() } } }
     @Published var error: String?
     @Published var shareURL: URL?
     private var sftp: SFTPClient?
+    private var closing = false
     let client: SSHClient
     init(client: SSHClient) { self.client = client }
 
@@ -71,11 +72,13 @@ struct SFTPItem: Identifiable, Hashable {
 
     func mkdir(_ name: String) async { do { try await sftp?.createDirectory(atPath: join(name)); await load() } catch { self.error = "\(error)" } }
     func rename(_ item: SFTPItem, to new: String) async { do { try await sftp?.rename(at: join(item.name), to: join(new)); await load() } catch { self.error = "\(error)" } }
-    func delete(_ item: SFTPItem) async {
-        do { if item.isDir { try await sftp?.rmdir(at: join(item.name)) } else { try await sftp?.remove(at: join(item.name)) }; await load() }
+    func delete(_ item: SFTPItem, at file: String) async {
+        do { if item.isDir { try await sftp?.rmdir(at: file) } else { try await sftp?.remove(at: file) }; await load() }
         catch { self.error = "Delete failed: \(error)" }
     }
     func close() { Task { try? await sftp?.close() } }
+    /// Lets an upload or download that is still running finish first.
+    func closeWhenIdle() { if busy { closing = true } else { close() } }
 }
 
 struct SFTPView: View {
@@ -86,8 +89,10 @@ struct SFTPView: View {
     @State var folderName = ""
     @State var renaming: SFTPItem?
     @State var renameTo = ""
+    @State var deleting: PendingDelete?
+    let server: String
 
-    init(client: SSHClient) { _m = StateObject(wrappedValue: SFTPModel(client: client)) }
+    init(client: SSHClient, server: String) { _m = StateObject(wrappedValue: SFTPModel(client: client)); self.server = server }
 
     var body: some View {
         NavigationStack {
@@ -112,13 +117,13 @@ struct SFTPView: View {
                     .tint(.primary)
                     .accessibilityLabel(it.isDir ? "Folder \(it.name)" : "File \(it.name)")
                     .swipeActions {
-                        Button("Delete", role: .destructive) { Task { await m.delete(it) } }
+                        Button("Delete") { askDelete(it) }.tint(.red)
                         Button("Rename") { renameTo = it.name; renaming = it }.tint(.orange)
                     }
                     .contextMenu {
                         if !it.isDir { Button("Download / Share", systemImage: "square.and.arrow.down") { Task { await m.download(it) } } }
                         Button("Rename", systemImage: "pencil") { renameTo = it.name; renaming = it }
-                        Button("Delete", systemImage: "trash", role: .destructive) { Task { await m.delete(it) } }
+                        Button("Delete", systemImage: "trash", role: .destructive) { askDelete(it) }
                     }
                 }
             }
@@ -154,9 +159,18 @@ struct SFTPView: View {
                 Button("Cancel", role: .cancel) {}
             }
             .alert("SFTP", isPresented: Binding(get: { m.error != nil }, set: { if !$0 { m.error = nil } })) { Button("OK") {} } message: { Text(m.error ?? "") }
+            .deleteQuestion($deleting)
             .sheet(item: Binding(get: { m.shareURL.map { ShareItem(url: $0) } }, set: { _ in m.shareURL = nil })) { s in ShareSheet(url: s.url) }
             .task { await m.load() }
         }
+        .onDisappear { m.closeWhenIdle() }     // swiped down, or closed by the session lock (closing twice is harmless)
+        .interactiveDismissDisabled(m.busy)    // but a swipe can't cut off an upload halfway
+    }
+    func askDelete(_ it: SFTPItem) {
+        // The full path as it is now: a folder that is still opening may change the current folder before the answer.
+        let path = m.join(it.name)
+        deleting = PendingDelete(title: "Delete “\(it.name)” from \(server)?",
+                                 message: "The \(it.isDir ? "folder" : "file") is deleted on the server right away. This can't be undone.") { Task { await m.delete(it, at: path) } }
     }
 }
 

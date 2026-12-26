@@ -1,0 +1,49 @@
+# SwiftLint settings for NET SSH. Run with scripts/lint.sh (pinned SwiftLint version, see that file).
+# Goal: catch real bugs and risky code on every change, without a wall of style noise.
+# Errors fail scripts/lint.sh; warnings are printed but don't block.
+included:
+  - NETSSH
+  - NETSSHTests
+  - NETSSHUITests
+excluded:
+  - build-sim
+  - build-ci
+  - rel
+
+disabled_rules:
+  # Style-only rules that fire hundreds of times on the existing code and find no bugs.
+  - identifier_name             # short names such as i, s, id, ok are fine here
+  - line_length                 # SwiftUI modifier chains run long; Xcode wraps them
+  - multiple_closures_with_trailing_closure
+  - trailing_comma
+  - type_name
+
+opt_in_rules:
+  # Opt-in rules that catch real mistakes.
+  - empty_count
+  - first_where
+  - contains_over_first_not_nil
+  - discouraged_optional_boolean
+  - unowned_variable_capture    # unowned crashes if the object is gone; use weak
+  - weak_delegate
+  - unused_optional_binding
+  - array_init
+  - force_unwrapping            # x! crashes when x is nil (warning only)
+
+force_try: error          # try! crashes the app when it fails
+force_cast: error         # as! crashes the app when it fails
+
+file_length:
+  warning: 1200
+  error: 3000
+function_body_length:
+  warning: 120
+  error: 400
+type_body_length:
+  warning: 600
+  error: 2000
+cyclomatic_complexity:
+  warning: 20
+  error: 60
+
+reporter: xcode

@@ -15,3 +15,9 @@ screenshots-raw/
 .claude/settings.local.json
 *.log
 rel/
+ConnectionTests/.build/
+build-ci/
+__pycache__/
+
+# your own key for crash reports
+Support/SentryKey.xcconfig

@@ -8,6 +8,9 @@
 	<!-- Outgoing SSH / SFTP / sync connections. Without this every connection fails on Mac. -->
 	<key>com.apple.security.network.client</key>
 	<true/>
+	<!-- Port Forwarding opens a port on this Mac. Without this every Local and Dynamic rule fails on Mac. -->
+	<key>com.apple.security.network.server</key>
+	<true/>
 	<!-- Import ~/.ssh/config, upload files over SFTP and save vault backups the user picks. -->
 	<key>com.apple.security.files.user-selected.read-write</key>
 	<true/>
@@ -15,6 +18,15 @@
 	<key>com.apple.developer.applesignin</key>
 	<array>
 		<string>Default</string>
+	</array>
+	<!-- Sync v2: the user's vault in their own iCloud (CloudKit private database). -->
+	<key>com.apple.developer.icloud-container-identifiers</key>
+	<array>
+		<string>iCloud.com.picad.netssh</string>
+	</array>
+	<key>com.apple.developer.icloud-services</key>
+	<array>
+		<string>CloudKit</string>
 	</array>
 </dict>
 </plist>

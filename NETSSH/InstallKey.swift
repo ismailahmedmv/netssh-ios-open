@@ -18,6 +18,8 @@ enum KeyInstaller {
     }
 
     @MainActor static func install(host: Host, username: String, password: String, key: SSHKey) async throws -> String {
+        await RemoteSwitches.refreshIfOld()
+        if let off = RemoteSwitches.offMessage(.installKey) { throw Failure(msg: off) }
         let line = key.publicKey.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "'", with: "").replacingOccurrences(of: "\n", with: " ")
         let parts = line.split(separator: " ")
         guard (line.hasPrefix("ssh-") || line.hasPrefix("ecdsa-")), parts.count > 1, parts[1].count >= 60 else {
@@ -57,6 +59,8 @@ struct InstallKeyView: View {
     @State var result: (Bool, String)?
     @State var trustPrompt: (String, String)?
     @State var generating = false
+    /// Called when the key is on the server.
+    var added: () -> Void = {}
 
     var host: Host? { v.hosts.first { $0.id == hostID } }
 
@@ -87,7 +91,7 @@ struct InstallKeyView: View {
                 Button("Trust & Save") { if let h = host, let t = trustPrompt { v.knownHosts.append(KnownHost(host: "\(h.hostname):\(h.port)", keyType: t.0, fingerprint: t.1)); trustPrompt = nil; Task { await run() } } }
                 Button("Cancel", role: .cancel) { trustPrompt = nil; busy = false }
             } message: { Text("\(trustPrompt?.0 ?? "") fingerprint:\n\(trustPrompt?.1 ?? "")") }
-            .sheet(isPresented: $generating, onDismiss: { keyID = v.keys.last?.id }) { GenerateKeyView() }
+            .sheet(isPresented: $generating, onDismiss: { keyID = v.keys.last?.id }) { GenerateKeyView().macSheetSize() }
         }
     }
 
@@ -102,7 +106,7 @@ struct InstallKeyView: View {
         let pw = password.isEmpty ? (Secrets.get(h.passwordAccount) ?? "") : password
         do {
             let m = try await KeyInstaller.install(host: h, username: username, password: pw, key: k)
-            result = (true, m)
+            result = (true, m); added()
             if useForHost, let i = v.hosts.firstIndex(where: { $0.id == h.id }) { v.hosts[i].keyID = k.id; v.hosts[i].username = username }
         } catch { result = (false, error.localizedDescription) }
         busy = false

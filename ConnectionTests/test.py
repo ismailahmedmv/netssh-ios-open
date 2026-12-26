@@ -1,0 +1,322 @@
+#!/usr/bin/env python3
+"""Tests connecting, Port Forwarding, Keep Alive and Charset against a real OpenSSH server, on a Mac or Linux (about a minute).
+
+    python3 ConnectionTests/test.py [path of a built Probe]
+
+It starts its own sshd on 127.0.0.1 with throwaway keys and touches no other server. Needs Swift 6.4 or newer,
+sshd and curl.
+"""
+import hashlib, os, shutil, signal, socket, subprocess, sys, tempfile, threading, time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+BIG = os.urandom(1 << 20) * 24
+work = tempfile.mkdtemp(prefix="netssh-test-")
+failures = []
+
+
+def check(name, ok, detail=""):
+    print(("PASS  " if ok else "FAIL  ") + name + (f"  ({detail})" if detail and not ok else ""), flush=True)
+    if not ok: failures.append(name)
+
+
+def free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0)); return s.getsockname()[1]
+
+
+def wait_open(port, seconds=5):
+    end = time.time() + seconds
+    while time.time() < end:
+        try: socket.create_connection(("127.0.0.1", port), 1).close(); return True
+        except OSError: time.sleep(0.05)
+    return False
+
+
+def is_open(port, host="127.0.0.1"):
+    try: socket.create_connection((host, port), 1).close(); return True
+    except OSError: return False
+
+
+class Sshd:
+    """One SSH server on a free port."""
+    def __init__(self, extra=""):
+        self.port = free_port()
+        key = os.path.join(work, f"host{self.port}")
+        subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", key], check=True)
+        conf = key + ".conf"
+        open(conf, "w").write(f"Port {self.port}\nListenAddress 127.0.0.1\nHostKey {key}\nPidFile none\nStrictModes no\nUsePAM no\n"
+                              f"AuthorizedKeysFile {work}/authorized_keys\nPermitRootLogin yes\nLogLevel DEBUG1\n{extra}")
+        self.log_path = key + ".log"
+        self.proc = subprocess.Popen([shutil.which("sshd") or "/usr/sbin/sshd", "-D", "-e", "-f", conf], stderr=open(self.log_path, "w"), stdin=subprocess.DEVNULL)
+        assert wait_open(self.port), "sshd did not start: " + self.log()
+
+    def log(self): return open(self.log_path).read()
+
+    def children(self):
+        """The processes that serve open connections (sshd starts a few for each)."""
+        out, todo = [], [self.proc.pid]
+        rows = [tuple(map(int, l.split())) for l in subprocess.run(["ps", "-axo", "pid=,ppid="], capture_output=True, text=True).stdout.splitlines()]
+        while todo:
+            parent = todo.pop(); new = [p for p, pp in rows if pp == parent]; out += new; todo += new
+        return out
+
+    def stop(self): self.proc.terminate()
+
+
+class Probe:
+    """The app's connection code, connected to a server."""
+    def __init__(self, server, jump=None, keep_alive=0):
+        self.p = subprocess.Popen([PROBE, "connect", str(server.port), f"{work}/key", str(jump.port if jump else 0), str(keep_alive)],
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, bufsize=1)
+        self.lines, self.more = [], threading.Condition()
+        threading.Thread(target=self._read, daemon=True).start()
+        first = self.line(20)
+        assert first == "connected", f"could not connect: {first}\n{server.log()}"
+
+    def _read(self):
+        for l in self.p.stdout:
+            with self.more: self.lines.append(l.rstrip("\n")); self.more.notify()
+
+    def line(self, seconds=15):
+        with self.more:
+            return self.lines.pop(0) if self.more.wait_for(lambda: self.lines, seconds) else None
+
+    def do(self, command, seconds=15):
+        self.p.stdin.write(command + "\n"); return self.line(seconds)
+
+    def alive(self): return self.p.poll() is None
+
+    def quit(self):
+        try: self.p.stdin.write("quit\n"); self.p.wait(5)
+        except Exception: self.p.kill()
+
+
+def service(handler):
+    """A TCP server on a free port that runs handler(connection) for each connection."""
+    s = socket.create_server(("127.0.0.1", 0), backlog=64)
+    def loop():
+        while True:
+            c, _ = s.accept()
+            def run(c=c):
+                try: handler(c)
+                except OSError: pass
+                finally: c.close()
+            threading.Thread(target=run, daemon=True).start()
+    threading.Thread(target=loop, daemon=True).start()
+    return s.getsockname()[1]
+
+
+def read_all(c):
+    out = bytearray()
+    while chunk := c.recv(1 << 16): out += chunk
+    return bytes(out)
+
+
+def digest_after_eof(c):
+    """Reads until the other side says it is done, then answers. Works only if half-closed connections survive."""
+    c.sendall(hashlib.sha256(read_all(c)).digest())
+
+
+def send_big(c): c.sendall(BIG); c.shutdown(socket.SHUT_WR); c.recv(1)
+def hello_first(c): c.sendall(b"220 hello\r\n"); c.sendall(b"echo " + c.recv(100))
+
+
+def echo(c):
+    while d := c.recv(1 << 16): c.sendall(d)
+
+
+def exchange_checks(name, connect):
+    """What has to hold for every kind of tunnel. connect(service_port) returns a connected socket."""
+    with connect(HELLO) as c:
+        got = c.recv(100); c.sendall(b"x"); check(f"{name}: a service that speaks first", got == b"220 hello\r\n" and c.recv(100) == b"echo x", got)
+    with connect(DIGEST) as c:
+        c.sendall(BIG); c.shutdown(socket.SHUT_WR); check(f"{name}: 24 MB up, then an answer after end of data", read_all(c) == hashlib.sha256(BIG).digest())
+    with connect(SEND) as c:
+        c.settimeout(20); time.sleep(0.5)   # a slow reader must not lose anything
+        got = read_all(c); check(f"{name}: 24 MB down to a slow reader", got == BIG, len(got))
+    results = []
+    def one(i):
+        with connect(ECHO) as c:
+            data = os.urandom(200_000); threading.Thread(target=lambda: (c.sendall(data), c.shutdown(socket.SHUT_WR)), daemon=True).start()
+            results.append(read_all(c) == data)
+    threads = [threading.Thread(target=one, args=(i,)) for i in range(30)]
+    [t.start() for t in threads]; [t.join(30) for t in threads]
+    check(f"{name}: 30 connections at once", results == [True] * 30, results.count(True))
+
+
+def tcp(port): return socket.create_connection(("127.0.0.1", port), 10)
+
+
+def hello(c):
+    """The length of what an SSH program says first: its version text and its list of algorithms."""
+    c.sendall(b"SSH-2.0-x\r\n"); f = c.makefile("rb")
+    version = f.readline().rstrip(); size = int.from_bytes(f.read(4), "big"); packet = f.read(size)
+    return len(version) + size - packet[0] - 1
+
+
+def test_handshake_sizes():
+    """The library collects both hellos in a buffer of 1024 bytes. It crashed when they left fewer than 4 bytes free,
+    see Packages/swift-nio-ssh/NETSSH.md. This makes a server's hello end exactly there."""
+    with socket.create_server(("127.0.0.1", 0)) as s:
+        p = subprocess.Popen([PROBE, "connect", str(s.getsockname()[1]), f"{work}/key", "0", "0"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        c, _ = s.accept(); client = hello(c); c.close(); p.wait(10)
+    lists = "Ciphers aes256-gcm@openssh.com\nKexAlgorithms curve25519-sha256\nMACs hmac-sha2-256"
+    plain = Sshd(lists + "\n")
+    with tcp(plain.port) as c: room = 1024 - 4 * 4 - client - hello(c)   # 4 bytes of length in front of each of the 4 parts
+    plain.stop()
+    for mac in subprocess.run(["ssh", "-Q", "mac"], capture_output=True, text=True).stdout.split():
+        cost = 2 * (len(mac) + 1)   # listed once for each direction
+        if mac != "hmac-sha2-256" and cost < room - 10: lists += "," + mac; room -= cost
+    for free in range(4):
+        exact = Sshd(f"{lists}\nVersionAddendum {'x' * (room - free - 1)}\n")   # and a space in front of it
+        with tcp(exact.port) as c: length = 4 * 4 + client + hello(c)
+        try: p = Probe(exact); ok = p.do("exec echo hi") == "ok hi"; p.quit()
+        except AssertionError: ok = False
+        check(f"Connects when {free} bytes are free", ok and length == 1024 - free, f"connected: {ok}, length {length}"); exact.stop()
+
+
+def test_local(server, jump=None):
+    name = "Local through a jump host" if jump else "Local"
+    p = Probe(server, jump)
+    ports = {}
+    for s in (HELLO, DIGEST, SEND, ECHO):
+        ports[s] = free_port(); r = p.do(f"start Local - {ports[s]} 127.0.0.1 {s}")
+        assert r and r.startswith("ok"), r
+    exchange_checks(name, lambda s: tcp(ports[s]))
+    if jump: p.quit(); return
+    gone = free_port(); nowhere = free_port(); p.do(f"start Local 127.0.0.1 {gone} 127.0.0.1 {nowhere}")
+    with tcp(gone) as c:
+        c.settimeout(5)
+        try: got = c.recv(10)
+        except ConnectionResetError: got = b""
+        check("Local: closes when the destination can't be reached", got == b"")
+    check("Local: an empty address stays on this device", not is_open(ports[ECHO], socket.gethostbyname(socket.gethostname())) or socket.gethostbyname(socket.gethostname()).startswith("127."))
+    r = p.do(f"start Local 127.0.0.1 {ports[ECHO]} 127.0.0.1 {ECHO}"); check("Local: says that a port is in use", "already in use" in r, r)
+    r = p.do(f"start Local 203.0.113.9 {free_port()} 127.0.0.1 {ECHO}"); check("Local: says that an address isn't local", "isn't an address" in r, r)
+    r = p.do("start Local - 0 127.0.0.1 80"); check("Local: rejects port 0", "between 1 and 65535" in r, r)
+    # Open the port again, as after the app was suspended. A connection made before keeps working.
+    with tcp(ports[ECHO]) as before:
+        before.sendall(b"a"); assert before.recv(1) == b"a"
+        r = p.do("reopen 3")
+        before.sendall(b"b"); same = before.recv(1) == b"b"
+        with tcp(ports[ECHO]) as after: after.sendall(b"c"); check("Local: opens its port again on return", r == "ok" and same and after.recv(1) == b"c", r)
+    p.do("stop 3"); check("Local: stop closes the port", not is_open(ports[ECHO]) and is_open(ports[HELLO]))
+    with tcp(ports[HELLO]) as c:
+        c.recv(100); p.quit(); c.settimeout(5)
+        try: ended = c.recv(10) == b""
+        except ConnectionResetError: ended = True
+        check("Local: ends with the session", ended and not is_open(ports[HELLO]))
+
+
+def test_remote(server):
+    p = Probe(server)
+    ports = {}
+    for s in (HELLO, DIGEST, SEND, ECHO):
+        ports[s] = free_port(); r = p.do(f"start Remote - {ports[s]} 127.0.0.1 {s}")
+        assert r and r.startswith("ok"), r
+    exchange_checks("Remote", lambda s: tcp(ports[s]))
+    r = p.do(f"start Remote 127.0.0.1 {ports[ECHO]} 127.0.0.1 {ECHO}"); check("Remote: says when the server refuses", "refused to open port" in r, r)
+    nowhere = free_port(); dead = free_port(); p.do(f"start Remote 127.0.0.1 {dead} 127.0.0.1 {nowhere}")
+    with tcp(dead) as c:
+        c.settimeout(5)
+        try: got = c.recv(10)
+        except ConnectionResetError: got = b""
+        check("Remote: closes when the destination can't be reached", got == b"")
+    p.do("stop 3"); time.sleep(0.3); check("Remote: stop closes the port on the server", not is_open(ports[ECHO]) and is_open(ports[HELLO]))
+    p.quit(); time.sleep(0.5); check("Remote: ends with the session", not is_open(ports[HELLO]))
+    strict = Sshd("AllowTcpForwarding no\n"); p = Probe(strict)
+    r = p.do(f"start Remote - {free_port()} 127.0.0.1 {ECHO}"); check("Remote: says when forwarding is turned off", "refused to open port" in r, r)
+    r = p.do("exec echo hi"); check("Remote: the session goes on after a refusal", r == "ok hi", r); p.quit(); strict.stop()
+
+
+def socks(proxy, port, address=b"\x01\x7f\x00\x00\x01", slow=False):
+    c = socket.create_connection(("127.0.0.1", proxy), 10)
+    def put(b):
+        for i in range(0, len(b), 1 if slow else len(b)): c.sendall(b[i:i + (1 if slow else len(b))]); time.sleep(0.01 if slow else 0)
+    put(b"\x05\x02\x00\x02"); assert c.recv(2) == b"\x05\x00"
+    put(b"\x05\x01\x00" + address + port.to_bytes(2, "big")); r = c.recv(10, socket.MSG_WAITALL)
+    if r[1]: c.close(); raise ConnectionError(r[1])
+    return c
+
+
+def test_dynamic(server):
+    p = Probe(server); proxy = free_port(); assert p.do(f"start Dynamic - {proxy}").startswith("ok")
+    exchange_checks("Dynamic", lambda s: socks(proxy, s))
+    with socks(proxy, ECHO, slow=True) as c: c.sendall(b"hi"); check("Dynamic: a request that arrives byte by byte", c.recv(2) == b"hi")
+    with socks(proxy, ECHO, b"\x03\x09localhost") as c: c.sendall(b"hi"); check("Dynamic: a host name", c.recv(2) == b"hi")
+    try: six = socket.create_server(("::1", 0), family=socket.AF_INET6)
+    except OSError: print("SKIP  Dynamic: an IPv6 address  (no IPv6 here)", flush=True)
+    else:
+        with socks(proxy, six.getsockname()[1], b"\x04" + b"\0" * 15 + b"\x01"): check("Dynamic: an IPv6 address", True)
+    # Data sent together with the request, before the answer.
+    with tcp(proxy) as c:
+        c.sendall(b"\x05\x01\x00" + b"\x05\x01\x00\x01\x7f\x00\x00\x01" + ECHO.to_bytes(2, "big") + b"early"); c.shutdown(socket.SHUT_WR)
+        got = read_all(c); check("Dynamic: data and end of data sent before the answer", got == b"\x05\x00" + b"\x05\0\0\x01" + b"\0" * 6 + b"early", got)
+    try: socks(proxy, free_port()); code = 0
+    except ConnectionError as e: code = e.args[0]
+    check("Dynamic: reports a refused connection", code == 5, code)
+    with tcp(proxy) as c: c.sendall(b"\x05\x01\x02"); check("Dynamic: refuses an app that needs a password", c.recv(2) == b"\x05\xff" and c.recv(1) == b"")
+    with tcp(proxy) as c: c.sendall(b"\x05\x01\x00"); c.recv(2); c.sendall(b"\x05\x03\x00\x01\0\0\0\0\0\0"); check("Dynamic: refuses UDP", c.recv(10)[:2] == b"\x05\x07" and c.recv(1) == b"")
+    with tcp(proxy) as c: c.sendall(b"GET / HTTP/1.1\r\n\r\n"); check("Dynamic: closes on anything that isn't SOCKS5", read_all(c) in (b"\x05\xff", b""))
+    web = service(lambda c: (c.recv(1000), c.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nhello")))
+    for scheme, name in (("socks5", "127.0.0.1"), ("socks5h", "localhost")):   # the second lets the server look the name up
+        r = subprocess.run(["curl", "-sS", "--noproxy", "", "-m", "10", "-x", f"{scheme}://127.0.0.1:{proxy}", f"http://{name}:{web}/"], capture_output=True, text=True)
+        check(f"Dynamic: curl with {scheme}", r.stdout == "hello", r.stderr)
+    p.quit()
+
+
+def test_keep_alive(server, jump=None):
+    where = " through a jump host" if jump else ""
+    p = Probe(server, jump, keep_alive=1)
+    time.sleep(6); check(f"Keep Alive{where}: an answering server stays connected", p.do("exec echo hi") == "ok hi")
+    if not jump: check("Keep Alive: asks once per interval and opens nothing on the server", 4 <= server.log().count("rtype cancel-tcpip-forward") <= 8 and "direct-tcpip" not in server.log(), server.log().count("rtype cancel-tcpip-forward"))
+    # A frozen server keeps its side of the connection open but no longer answers, as when the network is gone.
+    frozen = server.children(); [os.kill(x, signal.SIGSTOP) for x in frozen]
+    began = time.time(); got = p.line(12); took = time.time() - began
+    [os.kill(x, signal.SIGCONT) for x in frozen]
+    check(f"Keep Alive{where}: gives up on a silent server after 3 questions", got == "closed" and 2 <= took <= 7, f"{got} after {took:.1f} s"); p.quit()
+
+
+def test_keep_alive_off(server):
+    p = Probe(server, keep_alive=0); before = server.log().count("cancel-tcpip-forward")
+    time.sleep(4); check("Keep Alive: off sends nothing", server.log().count("cancel-tcpip-forward") == before and p.do("exec echo hi") == "ok hi"); p.quit()
+
+
+def test_charset():
+    def run(name, way, data): return subprocess.run([PROBE, "charset", name, way], input=data, capture_output=True).stdout
+    for name, codec in (("iso-8859-1", "latin-1"), ("windows-1252", "cp1252")):
+        every = bytes(b for b in range(256) if codec == "latin-1" or b not in (0x81, 0x8d, 0x8f, 0x90, 0x9d))
+        check(f"Charset {name}: every byte shows the right character", run(name, "decode", every) == every.decode(codec).encode())
+        check(f"Charset {name}: every character is sent as the right byte", run(name, "encode", every.decode(codec).encode()) == every)
+        check(f"Charset {name}: characters it doesn't have", run(name, "encode", "a日b👩‍👩‍👧c\r\n".encode()) == b"a?b?c\r\n")
+        check(f"Charset {name}: an accent as a separate mark", run(name, "encode", "e\u0301".encode()) == b"\xe9")
+        check(f"Charset {name}: control sequences and raw bytes stay", run(name, "encode", b"\x1b[M \xff\xf0") == b"\x1b[M \xff\xf0" and run(name, "decode", b"\x1b[1;5H") == b"\x1b[1;5H")
+    check("Charset utf-8: unchanged", run("utf-8", "encode", "é日".encode()) == "é日".encode() == run("utf-8", "decode", "é日".encode()))
+
+
+HELLO, DIGEST, SEND, ECHO = map(service, (hello_first, digest_after_eof, send_big, echo))
+if len(sys.argv) > 1: PROBE = os.path.abspath(sys.argv[1])
+else:
+    subprocess.run(["swift", "build", "--package-path", HERE], check=True)
+    PROBE = subprocess.run(["swift", "build", "--package-path", HERE, "--show-bin-path"], check=True, capture_output=True, text=True).stdout.strip() + "/Probe"
+subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", f"{work}/key"], check=True)
+shutil.copy(f"{work}/key.pub", f"{work}/authorized_keys")
+if os.geteuid() == 0: os.makedirs("/run/sshd", exist_ok=True)
+
+servers = []
+def sshd(): servers.append(Sshd()); return servers[-1]
+jobs = [lambda: test_local(sshd()), lambda: test_local(sshd(), sshd()), lambda: test_remote(sshd()), lambda: test_dynamic(sshd()),
+        lambda: test_keep_alive(sshd()), lambda: test_keep_alive(sshd(), sshd()),
+        lambda: test_keep_alive_off(sshd()), test_charset, test_handshake_sizes]
+def guarded(job):
+    try: job()
+    except Exception as e: import traceback; traceback.print_exc(); failures.append(repr(e))
+try:
+    threads = [threading.Thread(target=guarded, args=(j,), daemon=True) for j in jobs]
+    [t.start() for t in threads]; [t.join(120) for t in threads]
+    if any(t.is_alive() for t in threads): failures.append("a test did not finish")
+finally:
+    for s in servers: s.stop()
+    shutil.rmtree(work, ignore_errors=True)
+print(f"{len(failures)} failed" if failures else "All passed")
+os._exit(1 if failures else 0)

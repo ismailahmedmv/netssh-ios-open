@@ -9,23 +9,26 @@ struct NETSSHApp: App {
     @StateObject var vault = Vault.shared
     @StateObject var sessions = Sessions.shared
     @Environment(\.scenePhase) var phase
-    @State var locked = Vault.shared.settings.useFaceID || Vault.shared.settings.usePIN
+    @StateObject var appLock = AppLock.shared
     @State var backgroundedAt: Date?
+
+    init() { CrashReporting.apply(Vault.shared) }
 
     var body: some Scene {
         WindowGroup {
             ZStack {
                 RootView()
-                if locked { LockView(locked: $locked) }
-                if phase != .active && !locked { Rectangle().fill(.ultraThinMaterial).ignoresSafeArea() }
+                // The lock screen and the privacy blur are in LockCurtain, in a window above the terminal and sheets.
+                if appLock.locked { Rectangle().fill(.background).ignoresSafeArea() }
             }
             .onOpenURL { u in if u.scheme == "netssh" { Account.shared.handleCallback(u) } }
-            .onAppear { Platform.setMacMinimumWindowSize() }
+            .onAppear { Platform.setMacMinimumWindowSize(); SyncCenter.shared.appBecameActive() }
+            .task { await RemoteSwitches.refreshIfOld() }
             #if targetEnvironment(simulator)
             .task {
                 let env = ProcessInfo.processInfo.environment
                 NSLog("NETSSHSYNC hook cb=%d", env["NETSSH_CALLBACK"]?.count ?? -1)
-                if let cb = env["NETSSH_CALLBACK"], let u = URL(string: cb) { Account.shared.handleCallback(u); for _ in 0..<60 where Account.shared.session == nil { try? await Task.sleep(for: .seconds(1)) } }
+                if let cb = env["NETSSH_CALLBACK"], let u = URL(string: cb) { Account.shared.adoptLink(u); for _ in 0..<60 where Account.shared.session == nil { try? await Task.sleep(for: .seconds(1)) } }
                 if env["NETSSH_AUTOSYNC"] != nil { Account.shared.syncNow() }
             }
             #endif
@@ -33,12 +36,26 @@ struct NETSSHApp: App {
             .environmentObject(sessions)
             .preferredColorScheme(preferredScheme(vault.settings))
             .onChange(of: phase) { _, p in
+                if p == .active { SyncCenter.shared.appBecameActive() } else if p == .background { SyncCenter.shared.appWentAway() }
                 if p == .background { backgroundedAt = Date() }
-                if p == .active, let t = backgroundedAt,
-                   vault.settings.useFaceID || vault.settings.usePIN,
-                   Date().timeIntervalSince(t) > Double(vault.settings.autoLockMinutes * 60) { locked = true }
+                // Clear backgroundedAt once it's used. It used to stay set, so the Face ID sheet itself
+                // (which makes the app inactive, then active again) re-locked the app right after every
+                // successful unlock, and Face ID kept scanning in a loop.
+                if p == .active, let t = backgroundedAt {
+                    backgroundedAt = nil
+                    if vault.settings.useFaceID || vault.settings.usePIN,
+                       Date().timeIntervalSince(t) > Double(vault.settings.autoLockMinutes * 60) { appLock.locked = true }
+                }
                 UIApplication.shared.isIdleTimerDisabled = vault.settings.preventSleep && !sessions.open.isEmpty
+                // A sign-in link that opened the app waits for the auto-lock check above.
+                if p == .background { Account.shared.away = true }
+                if p == .active { Account.shared.away = false; Account.shared.openHeldLink() }
             }
+            // Unlocking the app counts for locked sessions too, so it never asks twice in a row.
+            .onChange(of: appLock.locked) { _, l in if !l { sessions.open.forEach { $0.unlock() }; Account.shared.openHeldLink() } }
+            // After the auto-lock check above, so coming back goes from blur to lock with nothing shown in between.
+            .onAppear { LockCurtain.shared.update(active: phase == .active) }
+            .onChange(of: phase) { _, p in LockCurtain.shared.update(active: p == .active) }
         }
         .commands { NETSSHCommands(sessions: sessions, vault: vault) }
     }
@@ -82,6 +99,24 @@ extension View {
 }
 func preferredScheme(_ s: AppSettings) -> ColorScheme? { switch s.appearance ?? "System" { case "Light": return .light; case "Dark": return .dark; default: return nil } }
 
+/// Something the user asked to delete, while NET SSH asks if they are sure.
+struct PendingDelete {
+    let title: String
+    var message = "This can't be undone."
+    let delete: () -> Void
+}
+extension View {
+    /// Asks before a delete: set `pending` instead of deleting. The button that sets it must not be a swipe button with
+    /// role .destructive, and not .onDelete: those take the row away before the answer.
+    func deleteQuestion(_ pending: Binding<PendingDelete?>) -> some View {
+        alert(pending.wrappedValue?.title ?? "", isPresented: Binding(get: { pending.wrappedValue != nil }, set: { if !$0 { pending.wrappedValue = nil } }),
+              presenting: pending.wrappedValue) { p in
+            Button("Cancel", role: .cancel) {}
+            Button("Delete", role: .destructive) { p.delete() }
+        } message: { p in Text(p.message) }
+    }
+}
+
 struct RootView: View {
     @EnvironmentObject var sessions: Sessions
     @Environment(\.horizontalSizeClass) var sizeClass
@@ -105,6 +140,7 @@ struct RootView: View {
                 .fullScreenCover(item: $sessions.active) { s in TerminalScreen(session: s) }
             }
         }
+        .syncDeleteQuestion()
         // Keep the sidebar selection and the active session in step.
         .onAppear { if let a = sessions.active { selection = .session(a.id) } }
         .onChange(of: sessions.active?.id) { _, id in
@@ -130,7 +166,7 @@ struct RootView: View {
         .onReceive(NotificationCenter.default.publisher(for: .netShowSettings)) { _ in
             if sizeClass == .regular { selection = .settings } else if sessions.active == nil { compactSettings = true }
         }
-        .sheet(item: $newHost) { h in HostEditor(host: h) }
+        .sheet(item: $newHost) { h in HostEditor(host: h).macSheetSize() }
         .sheet(isPresented: $compactSettings) {
             NavigationStack { SettingsView().toolbar { Button("Done") { compactSettings = false } } }
         }
@@ -182,6 +218,9 @@ struct HostsView: View {
     @State var sortAZ = true
     @State var importing = false
     @State var installFor: Host?
+    @State var deleting: PendingDelete?
+    @State var aiToolsFor: Host?
+    @State var aiFolder: AIFolderRequest?
 
     var filtered: [Host] {
         let h = v.hosts.filter { search.isEmpty || $0.title.localizedCaseInsensitiveContains(search) || $0.hostname.localizedCaseInsensitiveContains(search) || $0.tags.contains { $0.localizedCaseInsensitiveContains(search) } }
@@ -194,7 +233,7 @@ struct HostsView: View {
                 Section("Groups") {
                     ForEach(v.groups) { g in
                         Label("\(g.name)  ·  \(v.hosts.filter { $0.groupID == g.id }.count) hosts", systemImage: "folder.fill")
-                            .swipeActions { Button("Delete", role: .destructive) { v.groups.removeAll { $0.id == g.id } } }
+                            .swipeActions { Button("Delete") { askDelete(g) }.tint(.red) }
                     }
                 }
             }
@@ -204,7 +243,12 @@ struct HostsView: View {
                         HStack {
                             HostIcon(host: h)
                             VStack(alignment: .leading) {
-                                Text(h.title).foregroundStyle(.primary)
+                                HStack(spacing: 5) {
+                                    Text(h.title).foregroundStyle(.primary)
+                                    if SessionLockPolicy.applies(to: h) {
+                                        Image(systemName: "lock.fill").font(.caption2).foregroundStyle(.secondary).accessibilityLabel("Asks for \(Biometry.name)")
+                                    }
+                                }
                                 Text("\(h.useTelnet ? "telnet" : h.useMosh ? "mosh" : "ssh"), \(h.username.isEmpty ? h.hostname : h.username)\(h.tags.isEmpty ? "" : " · #" + h.tags.joined(separator: " #"))")
                                     .font(.caption).foregroundStyle(.secondary)
                             }
@@ -213,30 +257,56 @@ struct HostsView: View {
                         }
                     }
                     .swipeActions {
-                        Button("Delete", role: .destructive) { v.hosts.removeAll { $0.id == h.id } }
+                        Button("Delete") { askDelete(h) }.tint(.red)
                         Button("Edit") { editing = h }.tint(.blue)
-                        Button("Duplicate") { var c = h; c.id = UUID(); c.label += " copy"; v.hosts.append(c) }.tint(.gray)
+                        Button("Duplicate") { duplicate(h) }.tint(.gray)
                     }
                     .glassRow()
                     .contextMenu {
                         Button("Add SSH Key to Server", systemImage: "key.viewfinder") { installFor = h }
+                        Button("Install AI Tools…", systemImage: "wand.and.stars") { aiToolsFor = h }
+                        AIOpenWithMenu(host: h, folderFor: $aiFolder)
                         Button("Edit") { editing = h }
-                        Button("Duplicate") { var c = h; c.id = UUID(); c.label += " copy"; v.hosts.append(c) }
-                        Button("Delete", role: .destructive) { v.hosts.removeAll { $0.id == h.id } }
+                        Button("Duplicate") { duplicate(h) }
+                        Button("Delete", role: .destructive) { askDelete(h) }
                     }
                 }
             }
         }
         .searchable(text: $search)
+        .overlay {
+            if v.hosts.isEmpty && v.groups.isEmpty && search.isEmpty {
+                ContentUnavailableView {
+                    Label("No hosts yet", systemImage: "server.rack")
+                } description: {
+                    Text("Add a server to connect to it over SSH.")
+                } actions: {
+                    Button("New Host") { editing = Host() }.buttonStyle(.borderedProminent)
+                    Button("Import from ~/.ssh/config") { importing = true }
+                }
+            }
+        }
         .netBG().navigationTitle("Hosts")
         .toolbar {
-            Menu { Button("New Host", systemImage: "server.rack") { DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { editing = Host() } }
-                   Button("New Group", systemImage: "folder") { DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { newGroup = true } }
-                   Button("Import Hosts (~/.ssh/config)", systemImage: "square.and.arrow.down") { importing = true } } label: { Image(systemName: "plus") }
+            if Platform.isMac {
+                // Mac: one click makes a new host; the arrow beside it keeps New Group and Import.
+                Menu {
+                    Button("New Group", systemImage: "folder") { newGroup = true }
+                    Button("Import Hosts (~/.ssh/config)", systemImage: "square.and.arrow.down") { importing = true }
+                } label: { Label("New Host", systemImage: "plus") } primaryAction: { editing = Host() }
+                .labelStyle(.titleAndIcon)
+            } else {
+                Menu { Button("New Host", systemImage: "server.rack") { DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { editing = Host() } }
+                       Button("New Group", systemImage: "folder") { DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { newGroup = true } }
+                       Button("Import Hosts (~/.ssh/config)", systemImage: "square.and.arrow.down") { importing = true } } label: { Image(systemName: "plus") }
+            }
             Menu { Button("A–z") { sortAZ = true }; Button("Z–a") { sortAZ = false } } label: { Image(systemName: "ellipsis") }
         }
-        .sheet(item: $editing) { h in HostEditor(host: h) }
-        .sheet(item: $installFor) { h in InstallKeyView(hostID: h.id) }
+        .sheet(item: $editing) { h in HostEditor(host: h).macSheetSize() }
+        .sheet(item: $installFor) { h in InstallKeyView(hostID: h.id).macSheetSize() }
+        .deleteQuestion($deleting)
+        .sheet(item: $aiToolsFor) { h in AIToolsView(host: h).macSheetSize() }
+        .modifier(AIFolderPrompt(request: $aiFolder))
         .alert("New Group", isPresented: $newGroup) {
             TextField("Name", text: $groupName)
             Button("Save") { if !groupName.isEmpty { v.groups.append(HostGroup(name: groupName)); groupName = "" } }
@@ -248,6 +318,22 @@ struct HostsView: View {
             if let text = try? String(contentsOf: url, encoding: .utf8) { v.hosts += SSHConfigImporter.parse(text) }
         }
     }
+    func askDelete(_ h: Host) {
+        deleting = PendingDelete(title: "Delete host “\(h.title)”?", message: "Its saved password is removed too. This can't be undone.") {
+            v.hosts.removeAll { $0.id == h.id }
+        }
+    }
+    func askDelete(_ g: HostGroup) {
+        let n = v.hosts.filter { $0.groupID == g.id }.count
+        let kept = n == 0 ? "" : "Its \(counted(n, "host stays", "hosts stay")) in the list, without a group. "
+        deleting = PendingDelete(title: "Delete group “\(g.name)”?", message: kept + "This can't be undone.") { v.deleteGroup(g.id) }
+    }
+    /// Copies a host with its saved password, which is in the Keychain under the host's id.
+    func duplicate(_ h: Host) {
+        var c = h; c.id = UUID(); c.label += " copy"
+        if let pw = Secrets.get(h.passwordAccount) { Secrets.set(pw, for: c.passwordAccount) }
+        v.hosts.append(c)
+    }
 }
 
 enum SSHConfigImporter {
@@ -256,7 +342,8 @@ enum SSHConfigImporter {
         for raw in text.components(separatedBy: .newlines) {
             let line = raw.trimmingCharacters(in: .whitespaces)
             guard !line.isEmpty, !line.hasPrefix("#") else { continue }
-            let p = line.split(maxSplits: 1, whereSeparator: { $0 == " " || $0 == "=" }).map { String($0).trimmingCharacters(in: .whitespaces) }
+            // Keyword and value may be separated by spaces, tabs or "=", and the value may be in quotes.
+            let p = line.split(maxSplits: 1, whereSeparator: { $0 == " " || $0 == "\t" || $0 == "=" }).map { String($0).trimmingCharacters(in: CharacterSet(charactersIn: " \t=\"")) }
             guard p.count == 2 else { continue }
             switch p[0].lowercased() {
             case "host":
@@ -282,8 +369,16 @@ struct HostEditor: View {
     @State var newEnvKey = ""
     @State var newEnvVal = ""
     @State var invalid: String?
+    @State var deleting: PendingDelete?
+    @State var auth: Auth = .password
+    @State var keySheet: KeySheet?
+    @State var installKey = false
+    enum Auth: Hashable { case password, key }
+    enum KeySheet: Identifiable { case generate, paste; var id: Int { hashValue } }
     enum F: Hashable { case label, host, user, pass }
     @FocusState var focus: F?
+
+    var keyTitle: String { v.key(host.keyID).map { "\($0.label) (\($0.type))" } ?? "Choose a key" }
 
     var body: some View {
         NavigationStack {
@@ -299,9 +394,30 @@ struct HostEditor: View {
                 Section("Credentials") {
                     TextField("Username", text: $host.username).textInputAutocapitalization(.never).autocorrectionDisabled()
                         .focused($focus, equals: .user).submitLabel(.next).onSubmit { focus = .pass }
-                    SecureField("Password", text: $password).focused($focus, equals: .pass).submitLabel(.done).onSubmit { focus = nil }
-                    Picker("Identity", selection: $host.identityID) { Text("None").tag(UUID?.none); ForEach(v.identities) { Text($0.label).tag(UUID?.some($0.id)) } }
-                    Picker("SSH Key", selection: $host.keyID) { Text("None").tag(UUID?.none); ForEach(v.keys) { Text("\($0.label) (\($0.type))").tag(UUID?.some($0.id)) } }
+                    Picker("Sign in with", selection: $auth) { Text("Password").tag(Auth.password); Text("SSH Key").tag(Auth.key) }
+                        .pickerStyle(.segmented)
+                    if auth == .password {
+                        SecureField("Password", text: $password).focused($focus, equals: .pass).submitLabel(.done).onSubmit { focus = nil }
+                    } else {
+                        LabeledContent("Key") {
+                            Menu {
+                                Picker("Key", selection: $host.keyID) { ForEach(v.keys) { Text("\($0.label) (\($0.type))").tag(UUID?.some($0.id)) } }
+                                    .pickerStyle(.inline).labelsHidden()
+                                Divider()
+                                Button("Generate New Key…", systemImage: "key") { keySheet = .generate }
+                                Button("Paste or Import Key…", systemImage: "doc.on.clipboard") { keySheet = .paste }
+                            } label: { Text(keyTitle).foregroundStyle(host.keyID == nil ? SwiftUI.Color.secondary : NetTheme.accent) }
+                        }
+                    }
+                    Picker("Saved identity (optional)", selection: $host.identityID) { Text("None").tag(UUID?.none); ForEach(v.identities) { Text($0.label).tag(UUID?.some($0.id)) } }
+                }
+                if auth == .key, let k = v.key(host.keyID), host.lastConnected == nil, !host.hostname.isEmpty {
+                    Section {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Label { Text("**New server?** \(k.label) needs to be on \(host.title) before you can sign in with it.") } icon: { Image(systemName: "key.viewfinder").foregroundStyle(NetTheme.accent) }
+                            Button("Add Key to Server…") { if commit() { installKey = true } }.buttonStyle(.borderedProminent)
+                        }.padding(.vertical, 4)
+                    }
                 }
                 Section("SSH / Mosh") {
                     Toggle("Use SSH", isOn: Binding(get: { !host.useMosh && !host.useTelnet }, set: { if $0 { host.useMosh = false; host.useTelnet = false } }))
@@ -314,17 +430,32 @@ struct HostEditor: View {
                     Picker("Host Chaining (Jump Host)", selection: $host.jumpHostID) { Text("None").tag(UUID?.none); ForEach(v.hosts.filter { $0.id != host.id }) { Text($0.title).tag(UUID?.some($0.id)) } }
                 }
                 Section("Environment variables") {
-                    ForEach(host.env.keys.sorted(), id: \.self) { k in Text("\(k)=\(host.env[k] ?? "")").font(.system(.body, design: .monospaced)) }
-                        .onDelete { idx in let ks = host.env.keys.sorted(); idx.forEach { host.env[ks[$0]] = nil } }
+                    ForEach(host.env.keys.sorted(), id: \.self) { k in
+                        Text("\(k)=\(host.env[k] ?? "")").font(.system(.body, design: .monospaced))
+                            .swipeActions { Button("Delete") {
+                                deleting = PendingDelete(title: "Delete variable “\(k)”?", message: "It is removed when you save the host.") { host.env[k] = nil }
+                            }.tint(.red) }
+                    }
                     HStack { TextField("NAME", text: $newEnvKey).textInputAutocapitalization(.characters); TextField("value", text: $newEnvVal)
                         Button("Add") { if !newEnvKey.isEmpty { host.env[newEnvKey] = newEnvVal; newEnvKey = ""; newEnvVal = "" } } }
+                }
+                if v.settings.sessionLock == true {
+                    let all = v.settings.sessionLockAllHosts ?? true
+                    Section {
+                        Toggle("Ask for \(Biometry.name) to open", isOn: Binding(get: { all || host.askToOpen == true }, set: { host.askToOpen = $0 }))
+                            .disabled(all)
+                    } header: { Text("Security") } footer: {
+                        Text(all ? "Settings › Security & Privacy asks for every host. Pick \"Only hosts I mark\" there to choose hosts one by one."
+                                 : "Asks before opening this host's session when it is already connected.")
+                    }
                 }
                 Section { Picker("Charset", selection: $host.charset) { ForEach(["utf-8", "iso-8859-1", "windows-1252"], id: \.self) { Text($0) } } }
                 Section("Telnet") { Toggle("Use Telnet (coming soon)", isOn: $host.useTelnet).disabled(true) }
             }
-            .scrollDismissesKeyboard(.immediately)
-            .toolbar { ToolbarItemGroup(placement: .keyboard) { Spacer(); Button("Done") { focus = nil } } }
+            .scrollDismissesKeyboard(Platform.isMac ? .never : .immediately)
+            .toolbar { if !Platform.isMac { ToolbarItemGroup(placement: .keyboard) { Spacer(); Button("Done") { focus = nil } } } }
             .alert("Invalid host", isPresented: Binding(get: { invalid != nil }, set: { if !$0 { invalid = nil } })) { Button("OK") {} } message: { Text(invalid ?? "") }
+            .deleteQuestion($deleting)
             .netBG().navigationTitle(v.hosts.contains { $0.id == host.id } ? "Edit Host" : "New Host")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -333,22 +464,44 @@ struct HostEditor: View {
                     Button(action: save) { Image(systemName: "checkmark") }.disabled(host.hostname.isEmpty)
                 }
             }
-            .onAppear { tags = host.tags.joined(separator: ", "); password = Secrets.get(host.passwordAccount) ?? "" }
+            .onAppear {
+                tags = host.tags.joined(separator: ", "); password = Secrets.get(host.passwordAccount) ?? ""
+                auth = host.keyID != nil ? .key : .password
+            }
+            .onChange(of: auth) { _, a in if a == .key, host.keyID == nil { host.keyID = v.keys.last?.id } }
+            .sheet(item: $keySheet, onDismiss: {
+                // Select a key that was just generated or pasted.
+                if let k = v.keys.last, !keysBefore.contains(k.id) { host.keyID = k.id }
+            }) { s in
+                Group { switch s { case .generate: GenerateKeyView(); case .paste: PasteKeyView() } }
+                    .macSheetSize()
+                    .onAppear { keysBefore = Set(v.keys.map(\.id)) }
+            }
+            .sheet(isPresented: $installKey, onDismiss: {
+                // The install screen may have changed the saved host (key, username); show its result here.
+                if let h = v.hosts.first(where: { $0.id == host.id }) { host.keyID = h.keyID; host.username = h.username; host.lastConnected = h.lastConnected }
+            }) { InstallKeyView(keyID: host.keyID, hostID: host.id).macSheetSize() }
         }
     }
-    func save() {
+    @State var keysBefore: Set<UUID> = []
+    func save() { if commit() { dismiss() } }
+    /// Checks and stores the host without closing the form. Returns false when a field is invalid.
+    @discardableResult func commit() -> Bool {
         host.hostname = host.hostname.trimmingCharacters(in: .whitespacesAndNewlines)
         host.username = host.username.trimmingCharacters(in: .whitespacesAndNewlines)
         host.label = host.label.trimmingCharacters(in: .whitespacesAndNewlines)
         let ok = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: ".-_:[]%"))
         if host.hostname.isEmpty || host.hostname.unicodeScalars.contains(where: { !ok.contains($0) }) {
-            invalid = "\"\(host.hostname)\" is not a valid IP address or hostname."; return
+            invalid = "\"\(host.hostname)\" is not a valid IP address or hostname."; return false
         }
-        if !(1...65535).contains(host.port) { invalid = "Port must be between 1 and 65535."; return }
+        if !(1...65535).contains(host.port) { invalid = "Port must be between 1 and 65535."; return false }
         host.tags = tags.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        // Password mode signs in with the password only. Key mode keeps any saved password, which
+        // "Add Key to Server" can use for its one password sign-in.
+        if auth == .password { host.keyID = nil }
         Secrets.set(password, for: host.passwordAccount)
         if let i = v.hosts.firstIndex(where: { $0.id == host.id }) { v.hosts[i] = host } else { v.hosts.append(host) }
-        dismiss()
+        return true
     }
 }
 
@@ -358,26 +511,34 @@ struct KeychainView: View {
     @EnvironmentObject var v: Vault
     @State var sheet: KeySheet?
     @State var installKey: SSHKey?
+    @State var deleting: PendingDelete?
     enum KeySheet: Identifiable { case generate, paste, identity; var id: Int { hashValue } }
     var body: some View {
         List {
             Section("SSH Keys") {
                 ForEach(v.keys) { k in
-                    VStack(alignment: .leading) {
-                        Label(k.label, systemImage: "key.fill")
-                        Text("Key Type: \(k.type)").font(.caption).foregroundStyle(.secondary)
+                    HStack {
+                        VStack(alignment: .leading) {
+                            Label(k.label, systemImage: "key.fill")
+                            Text("Key Type: \(k.type)").font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button("Add to Server", systemImage: "arrow.up.to.line") { installKey = k }
+                            .buttonStyle(.bordered).controlSize(.small).disabled(v.hosts.isEmpty)
                     }
                     .glassRow()
                     .contextMenu { Button("Add to Server", systemImage: "arrow.up.to.line") { installKey = k }
                                    Button("Copy public key") { UIPasteboard.general.string = k.publicKey } }
-                    .swipeActions { Button("Delete", role: .destructive) { Secrets.set(nil, for: k.secretAccount); v.keys.removeAll { $0.id == k.id } }
+                    .swipeActions { Button("Delete") { askDelete(k) }.tint(.red)
                                     Button("Add to Server") { installKey = k }.tint(.green) }
                 }
             }
             Section("Identities") {
                 ForEach(v.identities) { i in
                     Label("\(i.label) · \(i.username)", systemImage: "person.fill")
-                        .swipeActions { Button("Delete", role: .destructive) { v.identities.removeAll { $0.id == i.id } } }
+                        .swipeActions { Button("Delete") {
+                            deleting = PendingDelete(title: "Delete identity “\(i.label)”?") { v.identities.removeAll { $0.id == i.id } }
+                        }.tint(.red) }
                 }
             }
         }
@@ -390,13 +551,23 @@ struct KeychainView: View {
                 Button("Generate Key", systemImage: "key") { DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { sheet = .generate } }
             } label: { Image(systemName: "plus") }
         }
-        .sheet(item: $installKey) { k in InstallKeyView(keyID: k.id) }
+        .sheet(item: $installKey) { k in InstallKeyView(keyID: k.id).macSheetSize() }
+        .deleteQuestion($deleting)
         .sheet(item: $sheet) { s in
-            switch s {
-            case .generate: GenerateKeyView()
-            case .paste: PasteKeyView()
-            case .identity: IdentityEditor()
-            }
+            Group {
+                switch s {
+                case .generate: GenerateKeyView()
+                case .paste: PasteKeyView()
+                case .identity: IdentityEditor()
+                }
+            }.macSheetSize()
+        }
+    }
+    func askDelete(_ k: SSHKey) {
+        let n = v.hostCount(using: k)
+        let used = n == 0 ? "" : counted(n, "host uses this key. It", "hosts use this key. They") + " will need a saved password instead. "
+        deleting = PendingDelete(title: "Delete key “\(k.label)”?", message: used + "The private key is removed from this \(Platform.deviceName) and can't be recovered.") {
+            v.keys.removeAll { $0.id == k.id }
         }
     }
 }
@@ -526,18 +697,22 @@ struct IdentityEditor: View {
 struct SnippetsView: View {
     @EnvironmentObject var v: Vault
     @State var editing: Snippet?
+    @State var deleting: PendingDelete?
     var body: some View {
         List {
             ForEach(v.snippets) { s in
                 VStack(alignment: .leading) { Text(s.name); Text(s.script).font(.system(.caption, design: .monospaced)).foregroundStyle(.secondary).lineLimit(1) }
                     .onTapGesture { editing = s }
-                    .swipeActions { Button("Delete", role: .destructive) { v.snippets.removeAll { $0.id == s.id } } }
+                    .swipeActions { Button("Delete") {
+                        deleting = PendingDelete(title: "Delete snippet “\(s.name)”?") { v.snippets.removeAll { $0.id == s.id } }
+                    }.tint(.red) }
             }
         }
         .overlay { if v.snippets.isEmpty { ContentUnavailableView("Create snippet", systemImage: "curlybraces", description: Text("Save your most used commands as snippets to reuse them in one click.")) } }
         .netBG().navigationTitle("Snippets")
         .toolbar { Button { editing = Snippet(name: "", script: "") } label: { Image(systemName: "plus") } }
-        .sheet(item: $editing) { s in SnippetEditor(snippet: s) }
+        .sheet(item: $editing) { s in SnippetEditor(snippet: s).macSheetSize() }
+        .deleteQuestion($deleting)
     }
 }
 
@@ -569,24 +744,35 @@ struct SnippetEditor: View {
 struct ForwardsView: View {
     @EnvironmentObject var v: Vault
     @State var editing: PortForward?
+    @State var deleting: PendingDelete?
     var body: some View {
         List {
-            ForEach(v.forwards) { f in
-                HStack {
-                    Text(String(f.kind.rawValue.prefix(1))).bold().foregroundStyle(.white).frame(width: 30, height: 30).background(.green, in: .rect(cornerRadius: 7))
-                    VStack(alignment: .leading) {
-                        Text(f.label.isEmpty ? "\(f.kind.rawValue) Rule" : f.label)
-                        Text("\(f.localPort) → \(v.host(f.hostID)?.title ?? "?") \(f.destination):\(f.destinationPort)").font(.caption).foregroundStyle(.secondary)
+            Section {
+                ForEach(v.forwards) { f in
+                    HStack {
+                        Text(String(f.kind.rawValue.prefix(1))).bold().foregroundStyle(.white).frame(width: 30, height: 30).background(.green, in: .rect(cornerRadius: 7))
+                        VStack(alignment: .leading) {
+                            Text(f.label.isEmpty ? "\(f.kind.rawValue) Rule" : f.label)
+                            Text(f.summary(host: v.host(f.hostID)?.title ?? "?") + (f.isOn ? "" : " (off)")).font(.caption).foregroundStyle(.secondary)
+                        }
                     }
+                    .onTapGesture { editing = f }
+                    .swipeActions { Button("Delete") { deleting = PendingDelete(title: "Delete port forward “\(f.label.isEmpty ? "\(f.kind.rawValue) Rule" : f.label)”?") { v.forwards.removeAll { $0.id == f.id } } }.tint(.red) }
                 }
-                .onTapGesture { editing = f }
-                .swipeActions { Button("Delete", role: .destructive) { v.forwards.removeAll { $0.id == f.id } } }
-            }
+            } footer: { if !v.forwards.isEmpty { Text(note) } }
         }
         .overlay { if v.forwards.isEmpty { ContentUnavailableView("Set up Port Forwarding", systemImage: "arrow.right.circle", description: Text("Save port forwarding to access databases, web apps, and other services.")) } }
         .netBG().navigationTitle("Port Forwarding")
         .toolbar { Button { editing = PortForward() } label: { Image(systemName: "plus") } }
-        .sheet(item: $editing) { f in ForwardEditor(rule: f) }
+        .sheet(item: $editing) { f in ForwardEditor(rule: f).macSheetSize() }
+        .deleteQuestion($deleting)
+    }
+    var note: String {
+        let base = "Rules start when you connect to their host and stop when that session closes. Changes apply the next time you connect."
+            + (v.forwards.allSatisfy(\.isOn) ? "" : " A rule marked off was turned off in the Windows app and doesn't start here.")
+        if Platform.isMac { return base }
+        return base + " \(UIDevice.current.systemName) pauses NET SSH soon after you leave it, and forwarding pauses with it."
+            + (UIDevice.current.userInterfaceIdiom == .pad ? " To use a port in another app, keep both apps on screen." : "")
     }
 }
 
@@ -603,7 +789,7 @@ struct ForwardEditor: View {
                      : "Dynamic port forwarding turns NET SSH into a SOCKS proxy.").font(.footnote).foregroundStyle(.secondary)
                 TextField("Label", text: $rule.label)
                 Picker("Host", selection: $rule.hostID) { Text("Select a host").tag(UUID?.none); ForEach(v.hosts) { Text($0.title).tag(UUID?.some($0.id)) } }
-                TextField("Local port", value: $rule.localPort, format: .number.grouping(.never)).keyboardType(.numberPad)
+                TextField(rule.kind == .remote ? "Port on the server" : "Local port", value: $rule.localPort, format: .number.grouping(.never)).keyboardType(.numberPad)
                 TextField("Bind address", text: $rule.bindAddress)
                 if rule.kind != .dynamic {
                     TextField("Destination address", text: $rule.destination)
@@ -623,16 +809,29 @@ struct ForwardEditor: View {
 
 struct KnownHostsView: View {
     @EnvironmentObject var v: Vault
+    @State var editing = false
+    @State var deleting: PendingDelete?
     var body: some View {
         List {
             ForEach(v.knownHosts) { k in
-                VStack(alignment: .leading) { Text(k.host); Text("\(k.keyType) · \(k.fingerprint)").font(.caption2.monospaced()).foregroundStyle(.secondary) }
+                HStack {
+                    // Its own Edit mode, because the system one only works with .onDelete (see deleteQuestion).
+                    if editing {
+                        Button { askDelete(k) } label: { Image(systemName: "minus.circle.fill").foregroundStyle(.red) }
+                            .buttonStyle(.borderless).accessibilityLabel("Delete \(k.host)")
+                    }
+                    VStack(alignment: .leading) { Text(k.host); Text("\(k.keyType) · \(k.fingerprint)").font(.caption2.monospaced()).foregroundStyle(.secondary) }
+                }
+                .swipeActions { Button("Delete") { askDelete(k) }.tint(.red) }
             }
-            .onDelete { v.knownHosts.remove(atOffsets: $0) }
         }
         .overlay { if v.knownHosts.isEmpty { ContentUnavailableView("Known hosts will appear here", systemImage: "touchid") } }
         .netBG().navigationTitle("Known Hosts")
-        .toolbar { EditButton() }
+        .toolbar { Button(editing ? "Done" : "Edit") { withAnimation { editing.toggle() } } }
+        .deleteQuestion($deleting)
+    }
+    func askDelete(_ k: KnownHost) {
+        deleting = PendingDelete(title: "Delete known host “\(k.host)”?") { v.knownHosts.removeAll { $0.id == k.id } }
     }
 }
 
@@ -690,7 +889,8 @@ struct ConnectionsView: View {
     }
     func go() {
         guard let h = sessions.quickConnect(quick) else { return }
-        if let existing = v.hosts.first(where: { $0.hostname == h.hostname && $0.port == h.port }) { sessions.connect(existing) }
+        // A typed username must match, so "ssh root@host" doesn't log in as the saved host's other user.
+        if let existing = v.hosts.first(where: { $0.hostname == h.hostname && $0.port == h.port && (h.username.isEmpty || $0.username == h.username) }) { sessions.connect(existing) }
         else { v.hosts.append(h); sessions.connect(h) }
         quick = ""
     }
@@ -719,9 +919,13 @@ struct TerminalScreen: View {
     var embedded = false
     @State var showSnippets = false
     @State var showSFTP = false
+    @State var showAITools = false
     @State var zoomBase: Double?
     @State var ctrlOn = false
     @State var altOn = false
+    @Environment(\.scenePhase) var phase
+    @State var installKey = false
+    @State var keyAdded = false
 
     var bg: SwiftUI.Color { SwiftUI.Color(uiColor: TerminalTheme.named(v.settings.themeName).background) }
 
@@ -729,6 +933,10 @@ struct TerminalScreen: View {
         VStack(spacing: 0) {
             ZStack {
                 TerminalHost(session: session)
+                    // Inner margin so text doesn't start at the window or sidebar edge (Mac and iPad split view).
+                    .padding(.horizontal, Platform.isMac || embedded ? 12 : 0)
+                    .padding(.top, Platform.isMac || embedded ? 10 : 0)
+                    .padding(.bottom, Platform.isMac || embedded ? 4 : 0)
                     .gesture(MagnificationGesture().onChanged { m in
                         guard v.settings.pinchToZoom else { return }
                         if zoomBase == nil { zoomBase = v.settings.fontSize }
@@ -737,10 +945,29 @@ struct TerminalScreen: View {
                 if !session.connected && session.pendingHostKey == nil {
                     VStack(alignment: .leading, spacing: 4) {
                         ForEach(session.log, id: \.self) { Text("• " + $0).font(.caption.monospaced()) }
+                        if session.keyRefused {
+                            Button("Add Key to Server…", systemImage: "key.viewfinder") { installKey = true }
+                                .buttonStyle(.borderedProminent).padding(.top, 6)
+                        }
                     }.foregroundStyle(.white).padding().background(.ultraThinMaterial, in: .rect(cornerRadius: 12)).padding()
                 }
+                VStack { Spacer(); SignInBanner(session: session) }
+                    .animation(.spring(duration: 0.3), value: session.signInLink)
             }
             keyBar
+        }
+        .blur(radius: session.locked ? 18 : 0)
+        .allowsHitTesting(!session.locked)
+        .accessibilityHidden(session.locked)
+        .overlay {
+            if session.locked {
+                SessionLockView(session: session)
+                    .overlay(alignment: .topLeading) {
+                        if !embedded {
+                            Button { sessions.active = nil } label: { Label("Back", systemImage: "chevron.left").padding() }
+                        }
+                    }
+            }
         }
         .background(bg.ignoresSafeArea())
         .modifier(TerminalScheme(embedded: embedded))
@@ -748,18 +975,38 @@ struct TerminalScreen: View {
             Button("Cancel", role: .cancel) { session.answerHostKey(false) }
             Button("Trust & Save") { session.answerHostKey(true) }
         } message: {
-            Text("The authenticity of \(session.host.hostname) can't be established.\n\(session.pendingHostKey?.type ?? "") fingerprint:\n\(session.pendingHostKey?.fingerprint ?? "")")
+            Text("The authenticity of \(session.pendingHostKeyHost ?? session.host.hostname) can't be established.\n\(session.pendingHostKey?.type ?? "") fingerprint:\n\(session.pendingHostKey?.fingerprint ?? "")")
         }
         .sheet(isPresented: $showSnippets) { SnippetPicker(session: session).presentationDetents([.medium, .large]) }
-        .sheet(isPresented: $showSFTP) { if let c = session.client { SFTPView(client: c) } }
+        .sheet(isPresented: $showSFTP) { if let c = session.client { SFTPView(client: c, server: session.host.title) } }
+        .sheet(isPresented: $showAITools) { AIToolsView(host: session.host).macSheetSize() }
+        .sheet(isPresented: $installKey, onDismiss: {
+            // Reconnect with the key once it is on the server. Not when the lock closed the sheet: that would open a new, unlocked session.
+            defer { keyAdded = false }
+            if keyAdded, !session.locked, let h = v.hosts.first(where: { $0.id == session.host.id }) { sessions.close(session); sessions.connect(h) }
+        }) { InstallKeyView(keyID: session.host.keyID ?? v.identity(session.host.identityID)?.keyID, hostID: session.host.id, added: { keyAdded = true }).macSheetSize() }
         .onAppear {
+            session.checkLock()
             session.applyAppearance()
-            session.terminalView.becomeFirstResponder()
+            if !session.locked { session.terminalView.becomeFirstResponder() }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { session.applyAppearance() }
+        }
+        .onDisappear { session.noteHidden() }
+        .onChange(of: phase) { _, p in
+            if p == .background { session.noteHidden() }
+            if p == .active, sessions.active?.id == session.id { session.checkLock() }
+        }
+        .onChange(of: session.locked) { _, l in
+            // A locked session takes no typing, from the screen or a hardware keyboard.
+            guard l else { session.terminalView.becomeFirstResponder(); return }
+            session.terminalView.resignFirstResponder()
+            // Its sheets would stay on top of the lock and usable.
+            showSnippets = false; showSFTP = false; showAITools = false; installKey = false
         }
         .onReceive(NotificationCenter.default.publisher(for: .terminalViewControlModifierReset)) { _ in ctrlOn = false }
         .onReceive(NotificationCenter.default.publisher(for: .terminalViewMetaModifierReset)) { _ in altOn = false }
         .onReceive(NotificationCenter.default.publisher(for: .netShowSnippets)) { _ in if sessions.active?.id == session.id { showSnippets = true } }
+        .onReceive(NotificationCenter.default.publisher(for: .netShowAITools)) { _ in if sessions.active?.id == session.id { showAITools = true } }
         .onReceive(NotificationCenter.default.publisher(for: .netShowSFTP)) { _ in
             if sessions.active?.id == session.id, session.client != nil, session.connected { showSFTP = true }
         }
@@ -787,6 +1034,7 @@ struct TerminalScreen: View {
                 Menu {
                     Button("Snippets", systemImage: "curlybraces") { showSnippets = true }
                     Button("SFTP Files", systemImage: "folder") { showSFTP = true }.disabled(session.client == nil || !session.connected)
+                    Button("Install AI Tools…", systemImage: "wand.and.stars") { showAITools = true }
                     Button("Duplicate session", systemImage: "plus.square.on.square") { sessions.connect(session.host) }
                 } label: { chipLabel("plus") }.accessibilityLabel("Add")
                 Menu {
@@ -821,6 +1069,7 @@ struct TerminalScreen: View {
                     key("|") { send(Array("|".utf8)) }
                     key("-") { send(Array("-".utf8)) }
                     key("~") { send(Array("~".utf8)) }
+                    key("AI\nTools") { showAITools = true }
                     Button { if let t = UIPasteboard.general.string { session.terminalView.send(txt: t) } } label: {
                         Image(systemName: "doc.on.clipboard").frame(minWidth: 40, minHeight: 40)
                     }.accessibilityLabel("Paste")
@@ -909,23 +1158,37 @@ struct SnippetPicker: View {
 // MARK: - Profile / Settings
 
 struct ProfileView: View {
-    @EnvironmentObject var v: Vault
-    @State var exportURL: URL?
+    @State var restoring = false
     var body: some View {
         List {
             Section {
-                NavigationLink { AccountView() } label: { Label("Account & Sync", systemImage: "arrow.triangle.2.circlepath.circle.fill") }
+                NavigationLink { SyncSettingsView() } label: { Label("Sync", systemImage: "arrow.triangle.2.circlepath.circle.fill") }
                 NavigationLink { SettingsView() } label: { Label("Settings", systemImage: "gearshape.fill") }
-                Button { exportURL = backupFile() } label: { Label("Back up vault (file)", systemImage: "arrow.up.arrow.down") }
-                if let exportURL { ShareLink(item: exportURL) { Label("Share backup file", systemImage: "square.and.arrow.up") } }
+                BackupRows(restoring: $restoring)
             }
-            Section { LabeledContent("Version", value: appVersion); Text("NET SSH stores everything on this device. Passwords and keys are kept in the Keychain. Optional sync is end-to-end encrypted.").font(.footnote).foregroundStyle(.secondary) }
+            Section { LabeledContent("Version", value: appVersion); Text("NET SSH stores everything on this device. Passwords and keys are kept in the Keychain. Optional sync is end-to-end encrypted and uses your own iCloud or Google Drive.").font(.footnote).foregroundStyle(.secondary) }
         }
         .netBG().navigationTitle("Profile")
+        .modifier(RestoreFlow(choosing: $restoring))
     }
     var appVersion: String {
         let info = Bundle.main.infoDictionary
         return "\(info?["CFBundleShortVersionString"] as? String ?? "?") (\(info?["CFBundleVersion"] as? String ?? "?"))"
+    }
+}
+
+/// "Back up vault" and "Restore from backup". In Settings as well as in Profile, because iPad and Mac have no Profile page.
+struct BackupRows: View {
+    @EnvironmentObject var v: Vault
+    @Binding var restoring: Bool
+    @State var exportURL: URL?
+    var body: some View {
+        Button { exportURL = backupFile() } label: { row("Back up vault (file)", "Saves hosts, groups, keys, snippets and settings", "arrow.up.arrow.down") }
+        if let exportURL { ShareLink(item: exportURL) { Label("Share backup file", systemImage: "square.and.arrow.up") } }
+        Button { restoring = true } label: { row("Restore from backup", "Choose a NET SSH backup file", "arrow.counterclockwise") }
+    }
+    func row(_ title: String, _ note: String, _ icon: String) -> some View {
+        Label { VStack(alignment: .leading) { Text(title); Text(note).font(.caption).foregroundStyle(.secondary) } } icon: { Image(systemName: icon) }
     }
     func backupFile() -> URL? {
         guard let d = v.exportBackup() else { return nil }
@@ -934,19 +1197,141 @@ struct ProfileView: View {
     }
 }
 
+/// A backup file the user picked, already read.
+struct BackupFile: Identifiable {
+    let id = UUID()
+    let name: String
+    let saved: Date?
+    let content: Vault.Snapshot
+}
+
+/// The steps after "Restore from backup": the file picker, then RestoreView, or a message if it isn't a backup.
+/// Put it after .netBG(), which rebuilds everything before it when the style changes.
+struct RestoreFlow: ViewModifier {
+    @Binding var choosing: Bool
+    @State var file: BackupFile?
+    @State var notABackup = false
+    func body(content: Content) -> some View {
+        content
+            .fileImporter(isPresented: $choosing, allowedContentTypes: [.json]) { r in
+                guard case .success(let url) = r else { return }
+                let picked = read(url)
+                // The file picker has to close first.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { if let picked { file = picked } else { notABackup = true } }
+            }
+            .sheet(item: $file) { f in RestoreView(file: f).macSheetSize() }
+            .alert("This is not a NET SSH backup file.", isPresented: $notABackup) { Button("OK") {} }
+    }
+    func read(_ url: URL) -> BackupFile? {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        guard let d = try? Data(contentsOf: url), let backup = Vault.readBackup(d) else { return nil }
+        let saved = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+        return BackupFile(name: url.lastPathComponent, saved: saved, content: backup)
+    }
+}
+
+/// Shows what a backup holds, asks how to restore it, then says what was restored.
+struct RestoreView: View {
+    @EnvironmentObject var v: Vault
+    @Environment(\.dismiss) var dismiss
+    let file: BackupFile
+    @State var replace = false
+    @State var asking = false
+    @State var restored: Vault.Snapshot?
+    @State var hollowKeys = 0       // keys that have no private key on this device after restoring
+
+    var body: some View {
+        NavigationStack {
+            Form { if let restored { result(restored) } else { choice } }
+                .netBG().navigationTitle("Restore from backup").navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    if restored == nil { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+                    ToolbarItem(placement: .confirmationAction) {
+                        if restored != nil { Button("Done") { dismiss() } }
+                        else { Button("Restore") { if replace { asking = true } else { finish(v.addMissing(from: file.content)) } }.disabled(!replace && newItems == 0) }
+                    }
+                }
+                .alert("Replace everything on this \(Platform.deviceName)?", isPresented: $asking) {
+                    Button("Cancel", role: .cancel) {}
+                    Button("Replace", role: .destructive) { finish(v.replaceAll(with: file.content)) }
+                } message: { Text("Hosts, keys and snippets that are not in the backup will be deleted. This can't be undone.") }
+        }
+        // Last, because another style rebuilds the screens under this sheet and could close it before the result is read.
+        .onDisappear { if replace, restored != nil { v.restoreSettings(from: file.content) } }
+    }
+
+    var newItems: Int { v.missing(from: file.content).count }
+
+    @ViewBuilder var choice: some View {
+        let b = file.content
+        Section {
+            LabeledContent("Hosts", value: "\(b.hosts.count)")
+            LabeledContent("Groups", value: "\(b.groups.count)")
+            LabeledContent("Keys", value: "\(b.keys.count)")
+            LabeledContent("Snippets", value: "\(b.snippets.count)")
+            LabeledContent("Port forwards", value: "\(b.forwards.count)")
+        } header: {
+            Text(file.name + (file.saved.map { " · saved \($0.formatted(date: .abbreviated, time: .omitted))" } ?? "")).textCase(nil)
+        }
+        Section {
+            option("Add what is missing", "\(counted(newItems, "new item", "new items")). Nothing on this \(Platform.deviceName) is changed or deleted.", false)
+            option("Replace everything", "This \(Platform.deviceName) will match the backup. Asks once more first.", true)
+        }
+    }
+
+    func option(_ title: String, _ note: String, _ value: Bool) -> some View {
+        Button { replace = value } label: {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: replace == value ? "largecircle.fill.circle" : "circle").foregroundStyle(replace == value ? NetTheme.accent : .secondary)
+                VStack(alignment: .leading, spacing: 3) { Text(title); Text(note).font(.caption).foregroundStyle(.secondary) }
+                Spacer(minLength: 0)
+            }.contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(replace == value ? .isSelected : [])
+    }
+
+    @ViewBuilder func result(_ r: Vault.Snapshot) -> some View {
+        Section {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("\(counted(r.count, "item", "items")) restored").foregroundStyle(NetTheme.accent)
+                if !r.summary.isEmpty { Text(r.summary).font(.caption).foregroundStyle(.secondary) }
+            }
+        }
+        if hollowKeys > 0 {
+            Section {
+                Label {
+                    Text("\(counted(hollowKeys, "key has", "keys have")) no private key on this \(Platform.deviceName). Passwords and private keys are never in a backup file. Import the \(hollowKeys == 1 ? "key" : "keys") again, or use sync.")
+                } icon: { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.yellow) }
+                .font(.footnote)
+            }
+        }
+    }
+
+    func finish(_ r: Vault.Snapshot) { hollowKeys = v.keysWithoutPrivateKey; restored = r }
+}
+
 struct SettingsView: View {
     @EnvironmentObject var v: Vault
+    @State var restoring = false
     @State var setPIN = false
     @State var pin = ""
+    var keepAliveNote: String {
+        let base = "Keep Alive stops an idle connection from being dropped, and closes it when the server no longer answers."
+        if Platform.isMac { return base }
+        return base + " \(UIDevice.current.systemName) pauses NET SSH soon after you leave it, and Keep Alive pauses with it."
+    }
     var body: some View {
         Form {
+            Section("Vault") { BackupRows(restoring: $restoring) }
             Section("Appearance") {
                 Picker("Style", selection: Binding(get: { v.settings.uiStyle ?? "iOS 27" }, set: { v.settings.uiStyle = $0 })) {
                     Text("Solid").tag("iOS 27"); Text("Glass").tag("Liquid Glass") }.pickerStyle(.segmented)
                 Picker("Mode", selection: Binding(get: { v.settings.appearance ?? "System" }, set: { v.settings.appearance = $0 })) {
                     Text("System").tag("System"); Text("Light").tag("Light"); Text("Dark").tag("Dark") }.pickerStyle(.segmented)
             }
-            Section("Terminal") {
+            Section {
                 VStack(alignment: .leading) {
                     Text("Font size \(Int(v.settings.fontSize))")
                     Slider(value: $v.settings.fontSize, in: 4...21, step: 1)
@@ -955,23 +1340,35 @@ struct SettingsView: View {
                 Picker("Emulation Type", selection: $v.settings.emulation) { ForEach(["xterm-256color", "xterm", "vt100", "linux"], id: \.self) { Text($0) } }
                 Toggle("Use Bright Colors for Bold Text", isOn: $v.settings.boldBright)
                 Stepper("Back Buffer \(v.settings.scrollback) lines", value: $v.settings.scrollback, in: 500...20000, step: 500)
-                Stepper("Keep Alive \(v.settings.keepAlive) sec", value: $v.settings.keepAlive, in: 0...600, step: 15)
+                Stepper(v.settings.keepAlive == 0 ? "Keep Alive off" : "Keep Alive \(v.settings.keepAlive) sec", value: $v.settings.keepAlive, in: 0...600, step: 15)
                 Picker("Bell", selection: $v.settings.bell) { ForEach(["None", "Vibration", "Sound"], id: \.self) { Text($0) } }
                 Toggle("Pinch to Zoom", isOn: $v.settings.pinchToZoom)
                 Toggle("Prevent Sleeping", isOn: $v.settings.preventSleep)
+            } header: { Text("Terminal") } footer: {
+                Text(keepAliveNote)
             }
             Section("Security & Privacy") {
                 Toggle("Use \(Biometry.name)", isOn: $v.settings.useFaceID)
                 Toggle("Use PIN Code", isOn: Binding(get: { v.settings.usePIN }, set: { on in if on { setPIN = true } else { v.settings.usePIN = false; Secrets.set(nil, for: "app-pin") } }))
                 Picker("Automatically lock", selection: $v.settings.autoLockMinutes) { Text("Immediately").tag(0); Text("After 1 min").tag(1); Text("After 5 min").tag(5); Text("After 15 min").tag(15) }
             }
+            SessionLockSettings()
+            if CrashReporting.hasKey {
+                Section {
+                    Toggle("Send Crash Reports", isOn: Binding(get: { v.settings.sendCrashReports ?? true },
+                                                               set: { v.settings.sendCrashReports = $0; CrashReporting.apply(v) }))
+                } footer: {
+                    Text("If NET SSH crashes, send an anonymous report so the bug can be fixed. Reports never include your hosts, usernames, keys, passwords or terminal text.")
+                }
+            }
         }
         .netBG().navigationTitle("Settings")
         .alert("Set PIN", isPresented: $setPIN) {
             SecureField("4–8 digits", text: $pin).keyboardType(.numberPad)
-            Button("Save") { if pin.count >= 4 { Secrets.set(pin, for: "app-pin"); v.settings.usePIN = true }; pin = "" }
+            Button("Save") { if pin.count >= 4, Secrets.set(pin, for: "app-pin") { v.settings.usePIN = true }; pin = "" }
             Button("Cancel", role: .cancel) { pin = "" }
         }
+        .modifier(RestoreFlow(choosing: $restoring))
     }
 }
 
@@ -979,10 +1376,14 @@ struct LockView: View {
     @Binding var locked: Bool
     @EnvironmentObject var v: Vault
     @State var pin = ""
-    @State var attempts = 0
-    @State var waitUntil: Date?
+    // Saved, so quitting the app doesn't give a fresh set of tries.
+    @AppStorage("lock-attempts") var attempts = 0
+    @AppStorage("lock-wait-until") var waitStamp = 0.0
     @State var wrong = false
     @State var shake: CGFloat = 0
+    @State var asking = false
+    /// A wait of more than a minute means the clock was moved back. It is ignored, or it could last for days.
+    var waitUntil: Date? { let d = Date(timeIntervalSince1970: waitStamp); return d.timeIntervalSinceNow > 61 ? nil : d }
     var body: some View {
         VStack(spacing: 24) {
             Image(systemName: "lock.fill").font(.system(size: 44))
@@ -1004,19 +1405,22 @@ struct LockView: View {
     func check(_ p: String) {
         if let w = waitUntil, w > Date() { pin = ""; return }
         guard let real = Secrets.get("app-pin"), p.count >= real.count else { return }
-        if p == real { locked = false; wrong = false } else {
+        if p == real { attempts = 0; waitStamp = 0; locked = false; wrong = false } else {
             attempts += 1; pin = ""; wrong = true
             UINotificationFeedbackGenerator().notificationOccurred(.error)
             withAnimation(.default) { shake += 1 }
-            if attempts >= 5 { waitUntil = Date().addingTimeInterval(60); attempts = 0 }
+            if attempts >= 5 { waitStamp = Date().timeIntervalSince1970 + 60; attempts = 0 }
         }
     }
     func faceID() {
+        // One prompt at a time: a second evaluatePolicy while one is showing cancels both.
+        guard !asking else { return }
+        asking = true
         let ctx = LAContext()
-        // Many Macs have no Touch ID, so on Mac the login password is accepted as well.
-        let policy: LAPolicy = Platform.isMac ? .deviceOwnerAuthentication : .deviceOwnerAuthenticationWithBiometrics
-        ctx.evaluatePolicy(policy, localizedReason: "Unlock NET SSH") { ok, _ in
-            if ok { DispatchQueue.main.async { locked = false } }
+        // Face ID first, then the device passcode (the Mac login password on a Mac without Touch ID).
+        // Face ID alone left people stuck once it locked itself out after failed scans.
+        ctx.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Unlock NET SSH") { ok, _ in
+            DispatchQueue.main.async { asking = false; if ok { attempts = 0; waitStamp = 0; locked = false } }
         }
     }
 }

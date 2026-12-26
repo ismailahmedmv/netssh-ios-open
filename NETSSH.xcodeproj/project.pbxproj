@@ -8,28 +8,81 @@
 
 /* Begin PBXBuildFile section */
 		2528E0146A842B3C31022DAF /* Views.swift in Sources */ = {isa = PBXBuildFile; fileRef = F420FFD448F73F37273821E4 /* Views.swift */; };
+		27E600E5DD40BA79D899300B /* KeepAlive.swift in Sources */ = {isa = PBXBuildFile; fileRef = E441DEF5958B2633D2949EDD /* KeepAlive.swift */; };
+		2839443C8F42640BC70E1C11 /* SyncSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = B89D2E04D57B9D62CA81FD81 /* SyncSettings.swift */; };
 		290AECD84317FFD43085F81A /* SwiftTerm in Frameworks */ = {isa = PBXBuildFile; productRef = 2148C877D387193668E74A36 /* SwiftTerm */; };
-		3ADA394E7F32988E5E1B87A0 /* NIOSSH in Frameworks */ = {isa = PBXBuildFile; productRef = 959E027141F7A3783D6E6E19 /* NIOSSH */; };
+		294B5CD05C8210C698C7A9D3 /* LockCurtain.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA6E3BBCD54EFCE2481709AA /* LockCurtain.swift */; };
+		31DA0AD7689D8E5A04FC3810 /* AITools.swift in Sources */ = {isa = PBXBuildFile; fileRef = 89D6763ACAA6521843661677 /* AITools.swift */; };
+		340E0370C4A5A74EB66B6A6C /* PortForwarding.swift in Sources */ = {isa = PBXBuildFile; fileRef = 279A8B140D2B178504725A05 /* PortForwarding.swift */; };
+		3ADA394E7F32988E5E1B87A0 /* NIOPosix in Frameworks */ = {isa = PBXBuildFile; productRef = A033732105207DAD519FFBE6 /* NIOPosix */; };
+		5214871A5FD68D3F016B49CB /* CrashReporting.swift in Sources */ = {isa = PBXBuildFile; fileRef = 46EC41CF8B835EAA5A6BA812 /* CrashReporting.swift */; };
 		564E9F7B46F7E79DB679626A /* Citadel in Frameworks */ = {isa = PBXBuildFile; productRef = FD2583DD69412FF67665CCEC /* Citadel */; };
 		56B6D2471C4F2EED22C3EC87 /* InstallKey.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8DB67519FE3A6F9DBC0296CF /* InstallKey.swift */; };
+		5EC5540871C89CCFF5943BA3 /* RemoteSwitches.swift in Sources */ = {isa = PBXBuildFile; fileRef = 80AD913153FFFB354C34A17F /* RemoteSwitches.swift */; };
+		6D81A97F85F7D5D9ED10061A /* SessionLock.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8D2487E32042605B3EC736F /* SessionLock.swift */; };
 		74E9C3DF673823DFB53033D5 /* SSHSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8C9771470CCE10D49991BFBC /* SSHSession.swift */; };
+		7FA1DEA56656F4D1AEB48592 /* HostCharset.swift in Sources */ = {isa = PBXBuildFile; fileRef = C8099A16D4D06975E7F55744 /* HostCharset.swift */; };
+		7FAF29999F76A8A421A62098 /* SyncStores.swift in Sources */ = {isa = PBXBuildFile; fileRef = F22325032F0BB55079B15959 /* SyncStores.swift */; };
+		8CE66CB7F5D2E23982FEED99 /* SyncV2.swift in Sources */ = {isa = PBXBuildFile; fileRef = 57A9C00EAA0F1560CFDADAC9 /* SyncV2.swift */; };
 		92D7321AC1C89EDB48E5C475 /* Sync.swift in Sources */ = {isa = PBXBuildFile; fileRef = EDA77C142E1E3BC5BE8A0217 /* Sync.swift */; };
 		9492C8AF9BAFFF8463B0638A /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 7F9266B3930E5107AA09E5EA /* Assets.xcassets */; };
 		9AFE143C006447A621425980 /* NIOCore in Frameworks */ = {isa = PBXBuildFile; productRef = 3E918B2A9176F6DFF095DC4D /* NIOCore */; };
+		9FAA5ED0848944CC11D6ABEB /* CrashReportingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 48270686BB0F72D59BD9530B /* CrashReportingTests.swift */; };
+		9FC8A7E3F04D5BE429A34CA9 /* VaultCompatibilityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DB0E714D8EEC9BA78E60FA46 /* VaultCompatibilityTests.swift */; };
 		A0CA82CF0F4723D7C1D2240F /* Store.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA68D46EDC2CF4BCBCFE7790 /* Store.swift */; };
+		A1C48A2A823CED7F2151AD3C /* RemoteSwitchesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 95563C131BE45B1F4FAE90FC /* RemoteSwitchesTests.swift */; };
 		A6AD7DE358D5C3A914730445 /* SFTPView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B07BD42AC2592FE71414BBC /* SFTPView.swift */; };
+		AED56CEC09023F540F6F4320 /* NIOSSH in Frameworks */ = {isa = PBXBuildFile; productRef = 959E027141F7A3783D6E6E19 /* NIOSSH */; };
+		D8E9B235F1AF58E8988A8495 /* Sentry in Frameworks */ = {isa = PBXBuildFile; productRef = 1C37BB4EBA77F6481A17EDD5 /* Sentry */; };
 		DDB7C71553048CF8A9AA55D3 /* Adaptive.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE6A13D370273B67175804D3 /* Adaptive.swift */; };
+		FF07B7F6C8A0D64EF2EDBEA2 /* AccessibilityAuditTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A41BDAF73A06CAC015415024 /* AccessibilityAuditTests.swift */; };
 /* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		9133C8610D91177695B51392 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 1A108A617EAD62BEECCA47A6 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = A21166F543BA3ACC69BB300A;
+			remoteInfo = NETSSH;
+		};
+		C399379F81C78CD465C0ED56 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 1A108A617EAD62BEECCA47A6 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = A21166F543BA3ACC69BB300A;
+			remoteInfo = NETSSH;
+		};
+/* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
 		1B07BD42AC2592FE71414BBC /* SFTPView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SFTPView.swift; sourceTree = "<group>"; };
+		279A8B140D2B178504725A05 /* PortForwarding.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PortForwarding.swift; sourceTree = "<group>"; };
+		2A36F0722980D2C2D1C655BA /* Sentry.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Sentry.xcconfig; sourceTree = "<group>"; };
+		46496763DB58CB885F43A397 /* NETSSHUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = NETSSHUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		46EC41CF8B835EAA5A6BA812 /* CrashReporting.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CrashReporting.swift; sourceTree = "<group>"; };
+		48270686BB0F72D59BD9530B /* CrashReportingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CrashReportingTests.swift; sourceTree = "<group>"; };
+		57A9C00EAA0F1560CFDADAC9 /* SyncV2.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SyncV2.swift; sourceTree = "<group>"; };
+		7210252E88009D95AD41ADAC /* NETSSHTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = NETSSHTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		7F9266B3930E5107AA09E5EA /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		80AD913153FFFB354C34A17F /* RemoteSwitches.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteSwitches.swift; sourceTree = "<group>"; };
 		859B059B299899A4AD9A0B27 /* NETSSH.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = NETSSH.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		89D6763ACAA6521843661677 /* AITools.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AITools.swift; sourceTree = "<group>"; };
 		8C9771470CCE10D49991BFBC /* SSHSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHSession.swift; sourceTree = "<group>"; };
 		8DB67519FE3A6F9DBC0296CF /* InstallKey.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InstallKey.swift; sourceTree = "<group>"; };
+		95563C131BE45B1F4FAE90FC /* RemoteSwitchesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteSwitchesTests.swift; sourceTree = "<group>"; };
+		A41BDAF73A06CAC015415024 /* AccessibilityAuditTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccessibilityAuditTests.swift; sourceTree = "<group>"; };
+		B89D2E04D57B9D62CA81FD81 /* SyncSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SyncSettings.swift; sourceTree = "<group>"; };
+		B8D2487E32042605B3EC736F /* SessionLock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionLock.swift; sourceTree = "<group>"; };
+		BA6E3BBCD54EFCE2481709AA /* LockCurtain.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LockCurtain.swift; sourceTree = "<group>"; };
+		C8099A16D4D06975E7F55744 /* HostCharset.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostCharset.swift; sourceTree = "<group>"; };
+		DB0E714D8EEC9BA78E60FA46 /* VaultCompatibilityTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaultCompatibilityTests.swift; sourceTree = "<group>"; };
+		E441DEF5958B2633D2949EDD /* KeepAlive.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeepAlive.swift; sourceTree = "<group>"; };
+		E6FAA52BD877551F697E2B08 /* swift-nio-ssh */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "swift-nio-ssh"; path = "Packages/swift-nio-ssh"; sourceTree = SOURCE_ROOT; };
 		EA68D46EDC2CF4BCBCFE7790 /* Store.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Store.swift; sourceTree = "<group>"; };
 		EDA77C142E1E3BC5BE8A0217 /* Sync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sync.swift; sourceTree = "<group>"; };
 		EE6A13D370273B67175804D3 /* Adaptive.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Adaptive.swift; sourceTree = "<group>"; };
+		F22325032F0BB55079B15959 /* SyncStores.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SyncStores.swift; sourceTree = "<group>"; };
 		F420FFD448F73F37273821E4 /* Views.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Views.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -41,23 +94,62 @@
 				564E9F7B46F7E79DB679626A /* Citadel in Frameworks */,
 				290AECD84317FFD43085F81A /* SwiftTerm in Frameworks */,
 				9AFE143C006447A621425980 /* NIOCore in Frameworks */,
-				3ADA394E7F32988E5E1B87A0 /* NIOSSH in Frameworks */,
+				3ADA394E7F32988E5E1B87A0 /* NIOPosix in Frameworks */,
+				AED56CEC09023F540F6F4320 /* NIOSSH in Frameworks */,
+				D8E9B235F1AF58E8988A8495 /* Sentry in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
+		1EEA7D708E186BD1524B5FD4 /* Support */ = {
+			isa = PBXGroup;
+			children = (
+				2A36F0722980D2C2D1C655BA /* Sentry.xcconfig */,
+			);
+			path = Support;
+			sourceTree = "<group>";
+		};
+		36A861EBBA39ED80D949A260 /* NETSSHUITests */ = {
+			isa = PBXGroup;
+			children = (
+				A41BDAF73A06CAC015415024 /* AccessibilityAuditTests.swift */,
+			);
+			path = NETSSHUITests;
+			sourceTree = "<group>";
+		};
+		41C652B806FA938CC3044765 /* NETSSHTests */ = {
+			isa = PBXGroup;
+			children = (
+				48270686BB0F72D59BD9530B /* CrashReportingTests.swift */,
+				95563C131BE45B1F4FAE90FC /* RemoteSwitchesTests.swift */,
+				DB0E714D8EEC9BA78E60FA46 /* VaultCompatibilityTests.swift */,
+			);
+			path = NETSSHTests;
+			sourceTree = "<group>";
+		};
 		8E3431F93D3DC5C937EF28D2 /* NETSSH */ = {
 			isa = PBXGroup;
 			children = (
 				EE6A13D370273B67175804D3 /* Adaptive.swift */,
+				89D6763ACAA6521843661677 /* AITools.swift */,
 				7F9266B3930E5107AA09E5EA /* Assets.xcassets */,
+				46EC41CF8B835EAA5A6BA812 /* CrashReporting.swift */,
+				C8099A16D4D06975E7F55744 /* HostCharset.swift */,
 				8DB67519FE3A6F9DBC0296CF /* InstallKey.swift */,
+				E441DEF5958B2633D2949EDD /* KeepAlive.swift */,
+				BA6E3BBCD54EFCE2481709AA /* LockCurtain.swift */,
+				279A8B140D2B178504725A05 /* PortForwarding.swift */,
+				80AD913153FFFB354C34A17F /* RemoteSwitches.swift */,
+				B8D2487E32042605B3EC736F /* SessionLock.swift */,
 				1B07BD42AC2592FE71414BBC /* SFTPView.swift */,
 				8C9771470CCE10D49991BFBC /* SSHSession.swift */,
 				EA68D46EDC2CF4BCBCFE7790 /* Store.swift */,
 				EDA77C142E1E3BC5BE8A0217 /* Sync.swift */,
+				B89D2E04D57B9D62CA81FD81 /* SyncSettings.swift */,
+				F22325032F0BB55079B15959 /* SyncStores.swift */,
+				57A9C00EAA0F1560CFDADAC9 /* SyncV2.swift */,
 				F420FFD448F73F37273821E4 /* Views.swift */,
 			);
 			path = NETSSH;
@@ -67,14 +159,28 @@
 			isa = PBXGroup;
 			children = (
 				8E3431F93D3DC5C937EF28D2 /* NETSSH */,
+				41C652B806FA938CC3044765 /* NETSSHTests */,
+				36A861EBBA39ED80D949A260 /* NETSSHUITests */,
+				D4D2589A725ED2B12ED9B65E /* Packages */,
+				1EEA7D708E186BD1524B5FD4 /* Support */,
 				E57B3ABAC9237EEC37D8C5A2 /* Products */,
 			);
+			sourceTree = "<group>";
+		};
+		D4D2589A725ED2B12ED9B65E /* Packages */ = {
+			isa = PBXGroup;
+			children = (
+				E6FAA52BD877551F697E2B08 /* swift-nio-ssh */,
+			);
+			path = Packages;
 			sourceTree = "<group>";
 		};
 		E57B3ABAC9237EEC37D8C5A2 /* Products */ = {
 			isa = PBXGroup;
 			children = (
 				859B059B299899A4AD9A0B27 /* NETSSH.app */,
+				7210252E88009D95AD41ADAC /* NETSSHTests.xctest */,
+				46496763DB58CB885F43A397 /* NETSSHUITests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -82,6 +188,24 @@
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
+		161E129588334C7D0B45D798 /* NETSSHUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = C26D23B7BEFFDC2A4245B117 /* Build configuration list for PBXNativeTarget "NETSSHUITests" */;
+			buildPhases = (
+				2E7ACD6588CCDB37A6ACE9A6 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				BC5CD7394E22D7F755C50C51 /* PBXTargetDependency */,
+			);
+			name = NETSSHUITests;
+			packageProductDependencies = (
+			);
+			productName = NETSSHUITests;
+			productReference = 46496763DB58CB885F43A397 /* NETSSHUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
 		A21166F543BA3ACC69BB300A /* NETSSH */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = 11324D3057CE8F7059465989 /* Build configuration list for PBXNativeTarget "NETSSH" */;
@@ -99,11 +223,31 @@
 				FD2583DD69412FF67665CCEC /* Citadel */,
 				2148C877D387193668E74A36 /* SwiftTerm */,
 				3E918B2A9176F6DFF095DC4D /* NIOCore */,
+				A033732105207DAD519FFBE6 /* NIOPosix */,
 				959E027141F7A3783D6E6E19 /* NIOSSH */,
+				1C37BB4EBA77F6481A17EDD5 /* Sentry */,
 			);
 			productName = NETSSH;
 			productReference = 859B059B299899A4AD9A0B27 /* NETSSH.app */;
 			productType = "com.apple.product-type.application";
+		};
+		B9CFD65B318E4F81C9B461FF /* NETSSHTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 37D80A2F45AA845EC52012AB /* Build configuration list for PBXNativeTarget "NETSSHTests" */;
+			buildPhases = (
+				3A54A34C4E503DCB3984D56C /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				611C4DDCB047824C95F43B61 /* PBXTargetDependency */,
+			);
+			name = NETSSHTests;
+			packageProductDependencies = (
+			);
+			productName = NETSSHTests;
+			productReference = 7210252E88009D95AD41ADAC /* NETSSHTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
 		};
 /* End PBXNativeTarget section */
 
@@ -114,7 +258,16 @@
 				BuildIndependentTargetsInParallel = YES;
 				LastUpgradeCheck = 1600;
 				TargetAttributes = {
+					161E129588334C7D0B45D798 = {
+						DevelopmentTeam = 28N8SZTF84;
+						ProvisioningStyle = Automatic;
+						TestTargetID = A21166F543BA3ACC69BB300A;
+					};
 					A21166F543BA3ACC69BB300A = {
+						DevelopmentTeam = 28N8SZTF84;
+						ProvisioningStyle = Automatic;
+					};
+					B9CFD65B318E4F81C9B461FF = {
 						DevelopmentTeam = 28N8SZTF84;
 						ProvisioningStyle = Automatic;
 					};
@@ -131,9 +284,10 @@
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
 				6C989FCCE664A3CBA87DD4A3 /* XCRemoteSwiftPackageReference "Citadel" */,
+				D4E376892C3A2A6D56BC5F3B /* XCRemoteSwiftPackageReference "sentry-cocoa" */,
 				5217D7D93EE1A678153C55DA /* XCRemoteSwiftPackageReference "SwiftTerm" */,
 				FCD99CF80B7EDCC8C65E838A /* XCRemoteSwiftPackageReference "swift-nio" */,
-				D3FC43243EF988ECF425073C /* XCRemoteSwiftPackageReference "swift-nio-ssh" */,
+				E96E85DE4EDC050DD070A916 /* XCLocalSwiftPackageReference "Packages/swift-nio-ssh" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = E57B3ABAC9237EEC37D8C5A2 /* Products */;
@@ -141,6 +295,8 @@
 			projectRoot = "";
 			targets = (
 				A21166F543BA3ACC69BB300A /* NETSSH */,
+				B9CFD65B318E4F81C9B461FF /* NETSSHTests */,
+				161E129588334C7D0B45D798 /* NETSSHUITests */,
 			);
 		};
 /* End PBXProject section */
@@ -157,23 +313,82 @@
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
+		2E7ACD6588CCDB37A6ACE9A6 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				FF07B7F6C8A0D64EF2EDBEA2 /* AccessibilityAuditTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		3A54A34C4E503DCB3984D56C /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				9FAA5ED0848944CC11D6ABEB /* CrashReportingTests.swift in Sources */,
+				A1C48A2A823CED7F2151AD3C /* RemoteSwitchesTests.swift in Sources */,
+				9FC8A7E3F04D5BE429A34CA9 /* VaultCompatibilityTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		EF653D01CC9ED72735860451 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				31DA0AD7689D8E5A04FC3810 /* AITools.swift in Sources */,
 				DDB7C71553048CF8A9AA55D3 /* Adaptive.swift in Sources */,
+				5214871A5FD68D3F016B49CB /* CrashReporting.swift in Sources */,
+				7FA1DEA56656F4D1AEB48592 /* HostCharset.swift in Sources */,
 				56B6D2471C4F2EED22C3EC87 /* InstallKey.swift in Sources */,
+				27E600E5DD40BA79D899300B /* KeepAlive.swift in Sources */,
+				294B5CD05C8210C698C7A9D3 /* LockCurtain.swift in Sources */,
+				340E0370C4A5A74EB66B6A6C /* PortForwarding.swift in Sources */,
+				5EC5540871C89CCFF5943BA3 /* RemoteSwitches.swift in Sources */,
 				A6AD7DE358D5C3A914730445 /* SFTPView.swift in Sources */,
 				74E9C3DF673823DFB53033D5 /* SSHSession.swift in Sources */,
+				6D81A97F85F7D5D9ED10061A /* SessionLock.swift in Sources */,
 				A0CA82CF0F4723D7C1D2240F /* Store.swift in Sources */,
 				92D7321AC1C89EDB48E5C475 /* Sync.swift in Sources */,
+				2839443C8F42640BC70E1C11 /* SyncSettings.swift in Sources */,
+				7FAF29999F76A8A421A62098 /* SyncStores.swift in Sources */,
+				8CE66CB7F5D2E23982FEED99 /* SyncV2.swift in Sources */,
 				2528E0146A842B3C31022DAF /* Views.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXSourcesBuildPhase section */
 
+/* Begin PBXTargetDependency section */
+		611C4DDCB047824C95F43B61 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = A21166F543BA3ACC69BB300A /* NETSSH */;
+			targetProxy = C399379F81C78CD465C0ED56 /* PBXContainerItemProxy */;
+		};
+		BC5CD7394E22D7F755C50C51 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = A21166F543BA3ACC69BB300A /* NETSSH */;
+			targetProxy = 9133C8610D91177695B51392 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
 /* Begin XCBuildConfiguration section */
+		15B12787575FB8C9F266BDB0 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.picad.netssh.tests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/NET SSH.app/NET SSH";
+			};
+			name = Debug;
+		};
 		427AFD23E7083C9C78F02571 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -205,8 +420,43 @@
 			};
 			name = Debug;
 		};
+		7E262D3FC85DBDD63EFE9004 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.picad.netssh.uitests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = NETSSH;
+			};
+			name = Debug;
+		};
+		86CB0D90EE0A15315E50A9B1 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.picad.netssh.uitests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = NETSSH;
+			};
+			name = Release;
+		};
 		8E982E6DC6E7849157CFC066 /* Release */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = 2A36F0722980D2C2D1C655BA /* Sentry.xcconfig */;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = Support/NETSSH.entitlements;
@@ -233,6 +483,23 @@
 				SUPPORTS_MACCATALYST = YES;
 				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
 				TARGETED_DEVICE_FAMILY = "1,2,6";
+			};
+			name = Release;
+		};
+		9FB553E97FD61EBDB8325FC4 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.picad.netssh.tests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/NET SSH.app/NET SSH";
 			};
 			name = Release;
 		};
@@ -384,31 +651,56 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;
 		};
+		37D80A2F45AA845EC52012AB /* Build configuration list for PBXNativeTarget "NETSSHTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				15B12787575FB8C9F266BDB0 /* Debug */,
+				9FB553E97FD61EBDB8325FC4 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		C26D23B7BEFFDC2A4245B117 /* Build configuration list for PBXNativeTarget "NETSSHUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				7E262D3FC85DBDD63EFE9004 /* Debug */,
+				86CB0D90EE0A15315E50A9B1 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
 /* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		E96E85DE4EDC050DD070A916 /* XCLocalSwiftPackageReference "Packages/swift-nio-ssh" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = "Packages/swift-nio-ssh";
+		};
+/* End XCLocalSwiftPackageReference section */
 
 /* Begin XCRemoteSwiftPackageReference section */
 		5217D7D93EE1A678153C55DA /* XCRemoteSwiftPackageReference "SwiftTerm" */ = {
 			isa = XCRemoteSwiftPackageReference;
 			repositoryURL = "https://github.com/migueldeicaza/SwiftTerm";
 			requirement = {
-				branch = main;
-				kind = branch;
+				kind = revision;
+				revision = 6f6e52ee565ae98d31e53b326a7c7b206d87cb19;
 			};
 		};
 		6C989FCCE664A3CBA87DD4A3 /* XCRemoteSwiftPackageReference "Citadel" */ = {
 			isa = XCRemoteSwiftPackageReference;
 			repositoryURL = "https://github.com/orlandos-nl/Citadel";
 			requirement = {
-				kind = upToNextMajorVersion;
-				minimumVersion = 0.9.2;
+				kind = exactVersion;
+				version = 0.12.1;
 			};
 		};
-		D3FC43243EF988ECF425073C /* XCRemoteSwiftPackageReference "swift-nio-ssh" */ = {
+		D4E376892C3A2A6D56BC5F3B /* XCRemoteSwiftPackageReference "sentry-cocoa" */ = {
 			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/Wellz26/swift-nio-ssh.git";
+			repositoryURL = "https://github.com/getsentry/sentry-cocoa";
 			requirement = {
-				kind = upToNextMajorVersion;
-				minimumVersion = 0.3.4;
+				kind = exactVersion;
+				version = 9.37.0;
 			};
 		};
 		FCD99CF80B7EDCC8C65E838A /* XCRemoteSwiftPackageReference "swift-nio" */ = {
@@ -422,6 +714,11 @@
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
+		1C37BB4EBA77F6481A17EDD5 /* Sentry */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = D4E376892C3A2A6D56BC5F3B /* XCRemoteSwiftPackageReference "sentry-cocoa" */;
+			productName = Sentry;
+		};
 		2148C877D387193668E74A36 /* SwiftTerm */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = 5217D7D93EE1A678153C55DA /* XCRemoteSwiftPackageReference "SwiftTerm" */;
@@ -434,8 +731,12 @@
 		};
 		959E027141F7A3783D6E6E19 /* NIOSSH */ = {
 			isa = XCSwiftPackageProductDependency;
-			package = D3FC43243EF988ECF425073C /* XCRemoteSwiftPackageReference "swift-nio-ssh" */;
 			productName = NIOSSH;
+		};
+		A033732105207DAD519FFBE6 /* NIOPosix */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = FCD99CF80B7EDCC8C65E838A /* XCRemoteSwiftPackageReference "swift-nio" */;
+			productName = NIOPosix;
 		};
 		FD2583DD69412FF67665CCEC /* Citadel */ = {
 			isa = XCSwiftPackageProductDependency;

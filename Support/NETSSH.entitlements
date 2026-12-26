@@ -7,5 +7,14 @@
 	<array>
 		<string>Default</string>
 	</array>
+	<!-- Sync v2: the user's vault in their own iCloud (CloudKit private database). -->
+	<key>com.apple.developer.icloud-container-identifiers</key>
+	<array>
+		<string>iCloud.com.picad.netssh</string>
+	</array>
+	<key>com.apple.developer.icloud-services</key>
+	<array>
+		<string>CloudKit</string>
+	</array>
 </dict>
 </plist>

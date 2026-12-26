@@ -14,7 +14,13 @@ enum SyncConfig {
 /// Deleted item ids, so deletions propagate between devices.
 enum Tomb {
     static var ids: Set<String> { get { Set(UserDefaults.standard.stringArray(forKey: "netssh-deleted") ?? []) } set { UserDefaults.standard.set(Array(newValue), forKey: "netssh-deleted") } }
-    static func track(_ old: [UUID], _ new: [UUID]) { let gone = Set(old).subtracting(new).map { $0.uuidString.lowercased() }; if !gone.isEmpty { ids.formUnion(gone) } }
+    static func track(_ old: [UUID], _ new: [UUID]) { let gone = Set(old).subtracting(new).map { $0.uuidString.lowercased() }; if !gone.isEmpty { ids.formUnion(gone); restored.subtract(gone) } }
+    /// Ids of items a backup file brought back. An earlier deletion, also the one saved in the synced vault, must not remove them again.
+    static var restored: Set<String> { get { Set(UserDefaults.standard.stringArray(forKey: "netssh-restored") ?? []) } set { UserDefaults.standard.set(Array(newValue), forKey: "netssh-restored") } }
+    static func restore(_ s: Vault.Snapshot) {
+        let back = (s.hosts.map(\.id) + s.keys.map(\.id) + s.snippets.map(\.id)).map { $0.uuidString.lowercased() }
+        if !back.isEmpty { ids.subtract(back); restored.formUnion(back) }
+    }
 }
 
 // Cross-platform end-to-end encrypted payload (identical JSON on iOS and Android).
@@ -45,7 +51,7 @@ final class Account: NSObject, ObservableObject, ASWebAuthenticationPresentation
     nonisolated func presentationAnchor(for s: ASWebAuthenticationSession) -> ASPresentationAnchor {
         MainActor.assumeIsolated { UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first ?? ASPresentationAnchor() }
     }
-    private func store(_ s: AuthSession?) { session = s; Secrets.set(s.flatMap { String(data: try! JSONEncoder().encode($0), encoding: .utf8) }, for: "sync-session") }
+    private func store(_ s: AuthSession?) { session = s; Secrets.set(s.flatMap { (try? JSONEncoder().encode($0)).flatMap { String(data: $0, encoding: .utf8) } }, for: "sync-session") }
     var hasSyncPassword: Bool { !(Secrets.get("sync-pass") ?? "").isEmpty }
     func setSyncPassword(_ p: String) { Secrets.set(p, for: "sync-pass"); objectWillChange.send() }
 
@@ -69,7 +75,10 @@ final class Account: NSObject, ObservableObject, ASWebAuthenticationPresentation
         Task { do { status = try await work() } catch { status = error.localizedDescription }; busy = false; NSLog("NETSSHSYNC status: %@", status) } }
 
     // MARK: Auth
-    func sendEmailCode(_ email: String, done: @escaping () -> Void) { run { _ = try await self.http("POST", "/auth/v1/otp?redirect_to=netssh%3A%2F%2Fauth-callback", ["email": email, "create_user": true]); done(); return "Check \(email) and open the sign-in link on this device." } }
+    func sendEmailCode(_ email: String, done: @escaping () -> Void) {
+        expectLink(for: email)
+        run { _ = try await self.http("POST", "/auth/v1/otp?redirect_to=netssh%3A%2F%2Fauth-callback", ["email": email, "create_user": true]); done(); return "Check \(email) and open the sign-in link on this device." }
+    }
     func verifyEmailCode(_ email: String, _ code: String) { run { try self.accept(try await self.http("POST", "/auth/v1/verify", ["type": "email", "email": email, "token": code.trimmingCharacters(in: .whitespaces)])); return "Signed in as \(email)" } }
     /// Email + password sign-in (used by App Review's demo account; the email link still works without a password).
     func signInWithPassword(_ email: String, _ password: String) {
@@ -142,20 +151,102 @@ final class Account: NSObject, ObservableObject, ASWebAuthenticationPresentation
         web = ASWebAuthenticationSession(url: url, callbackURLScheme: "netssh") { [weak self] url, err in
             Task { @MainActor in
                 guard let self else { return }
-                if let url { self.handleCallback(url) } else if let err, (err as? ASWebAuthenticationSessionError)?.code != .canceledLogin { self.status = err.localizedDescription }
+                if let url { self.adoptLink(url) } else if let err, (err as? ASWebAuthenticationSessionError)?.code != .canceledLogin { self.status = err.localizedDescription }
             }
         }
         web?.presentationContextProvider = self; web?.prefersEphemeralWebBrowserSession = true; web?.start()
     }
-    func handleCallback(_ url: URL) {
+
+    // MARK: Sign-in links (netssh://auth-callback#access_token=…)
+    //
+    // Any app, email or web page can open such a link, and the token in it may belong to someone else's account.
+    // So the app signs in without asking only with a link it requested itself (the email link). Google and Apple
+    // sign-in don't come back this way: their results go straight to the web and Apple sheets' own callbacks above.
+    private static let linkEmailKey = "netssh-link-email", linkDateKey = "netssh-link-date"
+    /// A link waiting for the app to be unlocked.
+    private var heldLink: URL?
+    /// The app is in the background, or just back and the auto-lock check hasn't run yet. Set by NETSSHApp.
+    var away = false
+
+    /// Remembers which address asked for a link. Saved, because iOS may quit the app while the user is reading the email.
+    private func expectLink(for email: String) {
+        UserDefaults.standard.set(email, forKey: Self.linkEmailKey)
+        UserDefaults.standard.set(Date(), forKey: Self.linkDateKey)
+    }
+    private func isExpected(_ email: String) -> Bool {
+        guard let asked = UserDefaults.standard.string(forKey: Self.linkEmailKey),
+              let date = UserDefaults.standard.object(forKey: Self.linkDateKey) as? Date else { return false }
+        let age = Date().timeIntervalSince(date)
+        return age >= 0 && age < 3600 && asked.caseInsensitiveCompare(email) == .orderedSame
+    }
+
+    /// A link opened from outside the app.
+    func handleCallback(_ url: URL) { heldLink = url; openHeldLink() }
+
+    /// Handles the waiting link, if there is one and the app isn't locked. NETSSHApp calls this after an unlock and when the app comes back.
+    func openHeldLink() {
+        guard let url = heldLink, !away, !AppLock.shared.locked else { return }
+        let f = Self.linkFields(url)
+        // An error from the server or no token: nobody to sign in, only a message to show.
+        guard let at = f["access_token"], f["error_description"] == nil else { heldLink = nil; adoptLink(url); return }
+        let claims = Self.claims(at)
+        let email = claims["email"] as? String ?? ""
+        let otherAccount = session != nil && session?.userId != claims["sub"] as? String
+        if isExpected(email) && !otherAccount {
+            heldLink = nil
+            UserDefaults.standard.removeObject(forKey: Self.linkEmailKey)
+            UserDefaults.standard.removeObject(forKey: Self.linkDateKey)
+            adoptLink(url)
+        } else if confirmLink(url, email: email) {
+            heldLink = nil
+        } else {
+            // No screen to ask on yet: the app is starting, or a sheet is opening or closing. Try again in a moment.
+            Task {
+                try? await Task.sleep(for: .milliseconds(300))
+                self.openHeldLink()
+            }
+        }
+    }
+    /// Asks before signing in with a link. Returns false if there is no screen ready to show the question.
+    private func confirmLink(_ url: URL, email: String) -> Bool {
+        let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap { $0.windows }
+        // From the topmost screen: on iPhone the terminal is a full-screen cover, and an alert from behind it wouldn't show.
+        var top = windows.first(where: { $0.windowLevel == .normal && !$0.isHidden })?.rootViewController
+        while let next = top?.presentedViewController { top = next }
+        guard let screen = top, screen.viewIfLoaded?.window != nil, !screen.isBeingPresented, !screen.isBeingDismissed else { return false }
+        let ask = UIAlertController(title: "Sign in to NET SSH as \(email.isEmpty ? "this account" : email)?",
+                                    message: "Only continue if this is your account.", preferredStyle: .alert)
+        ask.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+        ask.addAction(UIAlertAction(title: "Sign In", style: .default) { _ in self.adoptLink(url) })
+        screen.present(ask, animated: true)
+        return true
+    }
+    private static func linkFields(_ url: URL) -> [String: String] {
+        let frag = url.fragment ?? url.query ?? ""
+        var f: [String: String] = [:]
+        for p in frag.split(separator: "&") { let kv = p.split(separator: "=", maxSplits: 1); if kv.count == 2 { f[String(kv[0])] = String(kv[1]).removingPercentEncoding } }
+        return f
+    }
+    /// What an access token says about its account. Not checked here, so only for showing and comparing:
+    /// the server refuses a changed token when adoptLink uses it.
+    private static func claims(_ token: String) -> [String: Any] {
+        let parts = token.split(separator: ".")
+        guard parts.count == 3 else { return [:] }
+        var s = parts[1].replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+        while s.count % 4 != 0 { s += "=" }
+        guard let d = Data(base64Encoded: s), let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { return [:] }
+        return o
+    }
+    /// Signs in with the link's token. Only for links this device asked for or the user confirmed.
+    func adoptLink(_ url: URL) {
         run {
-            let frag = url.fragment ?? url.query ?? ""
-            var f: [String: String] = [:]
-            for p in frag.split(separator: "&") { let kv = p.split(separator: "=", maxSplits: 1); if kv.count == 2 { f[String(kv[0])] = String(kv[1]).removingPercentEncoding } }
+            let f = Self.linkFields(url)
             if let e = f["error_description"] { throw Failure(msg: e.replacingOccurrences(of: "+", with: " ")) }
             guard let at = f["access_token"] else { throw Failure(msg: "Sign-in was cancelled.") }
             let u = try await self.http("GET", "/auth/v1/user", token: at) as? [String: Any] ?? [:]
-            self.store(AuthSession(accessToken: at, refreshToken: f["refresh_token"] ?? "", expiresAt: Int64(Date().timeIntervalSince1970) + Int64(f["expires_in"] ?? "3600")!,
+            // Any app or web page can open this link, so a missing, odd or huge expires_in must not crash the app.
+            let lifetime = min(max(Int64(f["expires_in"] ?? "") ?? 3600, 0), 31_536_000)
+            self.store(AuthSession(accessToken: at, refreshToken: f["refresh_token"] ?? "", expiresAt: Int64(Date().timeIntervalSince1970) + lifetime,
                                    userId: u["id"] as? String ?? "", email: u["email"] as? String ?? ""))
             self.setIdentities(u)
             return "Signed in"
@@ -218,11 +309,18 @@ final class Account: NSObject, ObservableObject, ASWebAuthenticationPresentation
             deleted: Array(Tomb.ids))
     }
     private func merge(_ r: SyncPayload) {
-        let v = Vault.shared; Tomb.ids.formUnion(r.deleted); let gone = Tomb.ids
-        for k in r.keys where !gone.contains(k.id) && !v.keys.contains(where: { $0.id.uuidString.lowercased() == k.id.lowercased() }) {
+        let v = Vault.shared, back = Tomb.restored; Tomb.ids.formUnion(Set(r.deleted).subtracting(back)); let gone = Tomb.ids
+        for k in r.keys where !gone.contains(k.id) {
             guard let id = UUID(uuidString: k.id) else { continue }
-            let key = SSHKey(id: id, label: k.label, type: k.type, publicKey: k.publicKey)
-            Secrets.set(k.privateKey, for: key.secretAccount); Secrets.set(k.passphrase, for: key.passphraseAccount); v.keys.append(key)
+            let key = SSHKey(id: id, label: k.label, type: k.type, publicKey: k.publicKey), have = v.keys.contains { $0.id == id }
+            // A backup file brings a key back without its private key. Then only that is still needed from here.
+            if have && !Secrets.isMissing(key.secretAccount) { continue }
+            Secrets.set(k.privateKey, for: key.secretAccount); Secrets.set(k.passphrase, for: key.passphraseAccount)
+            if !have { v.keys.append(key) }
+        }
+        // The same for the saved password of a host that a backup file brought back.
+        for h in r.hosts where back.contains(h.id.lowercased()) {
+            if let pw = h.password, let mine = v.host(UUID(uuidString: h.id)), Secrets.isMissing(mine.passwordAccount) { Secrets.set(pw, for: mine.passwordAccount) }
         }
         for h in r.hosts where !gone.contains(h.id) && !v.hosts.contains(where: { $0.id.uuidString.lowercased() == h.id.lowercased() }) {
             guard let id = UUID(uuidString: h.id) else { continue }
@@ -241,6 +339,8 @@ final class Account: NSObject, ObservableObject, ASWebAuthenticationPresentation
     }
     func syncNow() {
         run {
+            await RemoteSwitches.refreshIfOld()
+            if let off = RemoteSwitches.offMessage(.sync) { throw Failure(msg: off) }
             guard let pass = Secrets.get("sync-pass"), !pass.isEmpty else { throw Failure(msg: "Set a sync password first.") }
             let tk = try await self.token(); let uid = self.session!.userId
             if let rows = try await self.http("GET", "/rest/v1/vaults?select=blob&user_id=eq.\(uid)", token: tk) as? [[String: Any]], let blob = rows.first?["blob"] as? String {

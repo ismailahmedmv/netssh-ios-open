@@ -4,18 +4,26 @@ options:
   deploymentTarget:
     iOS: "17.0"
 packages:
+  # Pinned on purpose. Package.resolved holds the exact commits; change these only
+  # when you mean to upgrade, then run scripts/test.sh. Citadel and the swift-nio-ssh fork are pre-1.0,
+  # so any minor version may break the build. SwiftTerm has no recent release tag, so it is pinned to the
+  # commit that shipped in 1.1 build 2 instead of following its main branch.
   Citadel:
     url: https://github.com/orlandos-nl/Citadel
-    from: 0.9.2
+    exactVersion: 0.12.1
   SwiftTerm:
     url: https://github.com/migueldeicaza/SwiftTerm
-    branch: main
+    revision: 6f6e52ee565ae98d31e53b326a7c7b206d87cb19
   swift-nio:
     url: https://github.com/apple/swift-nio.git
     from: 2.81.0
+  Sentry:
+    # Crash reporting only (see NETSSH/CrashReporting.swift). Pinned; update on purpose.
+    url: https://github.com/getsentry/sentry-cocoa
+    exactVersion: 9.37.0
+  # Our copy with a crash fixed. It replaces the one Citadel asks for, see Packages/swift-nio-ssh/NETSSH.md.
   swift-nio-ssh:
-    url: https://github.com/Wellz26/swift-nio-ssh.git
-    from: 0.3.4
+    path: Packages/swift-nio-ssh
 settings:
   base:
     DEVELOPMENT_TEAM: 28N8SZTF84
@@ -28,13 +36,23 @@ targets:
     type: application
     platform: iOS
     sources: [NETSSH]
+    # The key for crash reports (SENTRY_DSN), not in Debug builds. It works without one: see Support/Sentry.xcconfig.
+    configFiles:
+      Release: Support/Sentry.xcconfig
+    # Shared scheme so command-line and CI builds work on a fresh clone; runs NETSSHTests on Cmd-U.
+    scheme:
+      testTargets: [NETSSHTests, NETSSHUITests]
     dependencies:
       - package: Citadel
       - package: SwiftTerm
       - package: swift-nio
         product: NIOCore
+      - package: swift-nio
+        product: NIOPosix
       - package: swift-nio-ssh
         product: NIOSSH
+      - package: Sentry
+        product: Sentry
     settings:
       base:
         PRODUCT_NAME: NET SSH
@@ -59,3 +77,28 @@ targets:
         SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
         CODE_SIGN_ENTITLEMENTS: Support/NETSSH.entitlements
         "CODE_SIGN_ENTITLEMENTS[sdk=macosx*]": Support/NETSSH-Mac.entitlements
+  NETSSHTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [NETSSHTests]
+    dependencies:
+      - target: NETSSH
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: com.picad.netssh.tests
+        # The app's product name has a space, so XcodeGen's default test host path (NETSSH.app) is wrong.
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/NET SSH.app/NET SSH"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+  NETSSHUITests:
+    # Accessibility audit of every main screen (scripts/a11y-audit.sh). Not run by scripts/test.sh.
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [NETSSHUITests]
+    dependencies:
+      - target: NETSSH
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: com.picad.netssh.uitests
+        TEST_TARGET_NAME: NETSSH

@@ -42,7 +42,7 @@ struct SplitRootView: View {
                     }
                 }
                 Section("Profile") {
-                    row(.account, "Account & Sync", "arrow.triangle.2.circlepath.circle.fill", .indigo, 0)
+                    row(.account, "Sync", "arrow.triangle.2.circlepath.circle.fill", .indigo, 0)
                     row(.settings, "Settings", "gearshape.fill", .gray, 0)
                 }
             }
@@ -58,7 +58,16 @@ struct SplitRootView: View {
         switch selection ?? .hosts {
         case .session(let id):
             if let s = sessions.open.first(where: { $0.id == id }) {
-                TerminalScreen(session: s, embedded: true).id(s.id)
+                // Own navigation bar in the terminal's colours, so the title is light on dark
+                // (it was dark text on the navy terminal background in light mode).
+                NavigationStack {
+                    TerminalScreen(session: s, embedded: true)
+                        .navigationTitle(s.host.title)
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbarBackground(SwiftUI.Color(uiColor: TerminalTheme.named(v.settings.themeName).background), for: .navigationBar)
+                        .toolbarBackground(.visible, for: .navigationBar)
+                        .toolbarColorScheme(.dark, for: .navigationBar)
+                }.id(s.id)
             } else {
                 ContentUnavailableView("No session", systemImage: "terminal", description: Text("Pick a host to connect."))
             }
@@ -76,7 +85,7 @@ struct SplitRootView: View {
         case .knownHosts: KnownHostsView()
         case .logs: LogsView()
         case .connections: ConnectionsView()
-        case .account: AccountView()
+        case .account: SyncSettingsView()
         case .settings: SettingsView()
         case .session: EmptyView()
         }
@@ -121,44 +130,51 @@ extension Notification.Name {
     static let netShowSettings = Notification.Name("netssh.showSettings")
     static let netShowSnippets = Notification.Name("netssh.showSnippets")
     static let netShowSFTP = Notification.Name("netssh.showSFTP")
+    static let netShowAITools = Notification.Name("netssh.showAITools")
 }
 
 struct NETSSHCommands: Commands {
     @ObservedObject var sessions: Sessions
     @ObservedObject var vault: Vault
+    /// The lock screen is only a window on top, so the menu and its shortcuts would still reach the app behind it.
+    @ObservedObject var appLock = AppLock.shared
+    /// The session on screen is waiting for Face ID. Checked when a command runs, not with .disabled: the session
+    /// publishes this change itself, so the menu wouldn't update.
+    var sessionLocked: Bool { sessions.active?.locked ?? false }
 
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
-            Button("New Host") { post(.netNewHost) }.keyboardShortcut("n")
-            Button("Quick Connect…") { post(.netQuickConnect) }.keyboardShortcut("k")
+            Button("New Host") { post(.netNewHost) }.keyboardShortcut("n").disabled(appLock.locked)
+            Button("Quick Connect…") { post(.netQuickConnect) }.keyboardShortcut("k").disabled(appLock.locked)
         }
         CommandGroup(replacing: .appSettings) {
-            Button("Settings…") { post(.netShowSettings) }.keyboardShortcut(",")
+            Button("Settings…") { post(.netShowSettings) }.keyboardShortcut(",").disabled(appLock.locked)
         }
         CommandMenu("Session") {
-            Button("Snippets…") { post(.netShowSnippets) }
-                .keyboardShortcut("s", modifiers: [.command, .shift]).disabled(sessions.active == nil)
-            Button("SFTP Files…") { post(.netShowSFTP) }
-                .keyboardShortcut("f", modifiers: [.command, .shift]).disabled(!(sessions.active?.connected ?? false))
-            Button("Duplicate Session") { if let s = sessions.active { sessions.connect(s.host) } }
-                .keyboardShortcut("d", modifiers: [.command, .shift]).disabled(sessions.active == nil)
+            Button("Snippets…") { if !sessionLocked { post(.netShowSnippets) } }
+                .keyboardShortcut("s", modifiers: [.command, .shift]).disabled(appLock.locked || sessions.active == nil)
+            Button("SFTP Files…") { if !sessionLocked { post(.netShowSFTP) } }
+                .keyboardShortcut("f", modifiers: [.command, .shift]).disabled(appLock.locked || !(sessions.active?.connected ?? false))
+            Button("Install AI Tools…") { if !sessionLocked { post(.netShowAITools) } }.disabled(appLock.locked || sessions.active == nil)
+            Button("Duplicate Session") { if let s = sessions.active, !sessionLocked { sessions.connect(s.host) } }
+                .keyboardShortcut("d", modifiers: [.command, .shift]).disabled(appLock.locked || sessions.active == nil)
             Button("Close Session") { if let s = sessions.active { sessions.close(s) } }
-                .keyboardShortcut("w", modifiers: [.command, .option]).disabled(sessions.active == nil)
+                .keyboardShortcut("w", modifiers: [.command, .option]).disabled(appLock.locked || sessions.active == nil)
             Divider()
             Button("Previous Session") { sessions.cycle(-1) }
-                .keyboardShortcut("[", modifiers: [.command, .shift]).disabled(sessions.open.count < 2)
+                .keyboardShortcut("[", modifiers: [.command, .shift]).disabled(appLock.locked || sessions.open.count < 2)
             Button("Next Session") { sessions.cycle(1) }
-                .keyboardShortcut("]", modifiers: [.command, .shift]).disabled(sessions.open.count < 2)
+                .keyboardShortcut("]", modifiers: [.command, .shift]).disabled(appLock.locked || sessions.open.count < 2)
             ForEach(Array(sessions.open.prefix(9).enumerated()), id: \.element.id) { i, s in
                 Button(s.host.title) { sessions.active = s }
-                    .keyboardShortcut(KeyEquivalent(Character("\(i + 1)")), modifiers: .command)
+                    .keyboardShortcut(KeyEquivalent(Character("\(i + 1)")), modifiers: .command).disabled(appLock.locked)
             }
         }
         CommandGroup(after: .toolbar) {
-            Button("Bigger Text") { zoom(1) }.keyboardShortcut("+")
-            Button("Smaller Text") { zoom(-1) }.keyboardShortcut("-")
+            Button("Bigger Text") { zoom(1) }.keyboardShortcut("+").disabled(appLock.locked)
+            Button("Smaller Text") { zoom(-1) }.keyboardShortcut("-").disabled(appLock.locked)
             Button("Default Text Size") { vault.settings.fontSize = 13; sessions.open.forEach { $0.applyAppearance() } }
-                .keyboardShortcut("0")
+                .keyboardShortcut("0").disabled(appLock.locked)
         }
     }
 
@@ -189,12 +205,38 @@ enum Platform {
         #endif
     }
 
+    /// "iPhone", "iPad" or "Mac", for texts such as "on this iPhone".
+    @MainActor static var deviceName: String { isMac ? "Mac" : UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone" }
+
     /// Keeps the Mac window wide enough for the sidebar layout (below this it would fall back to tabs).
     @MainActor static func setMacMinimumWindowSize() {
         #if targetEnvironment(macCatalyst)
         for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
             scene.sizeRestrictions?.minimumSize = CGSize(width: 760, height: 480)
         }
+        #endif
+    }
+
+    /// Height of the app's current window, used to keep Mac sheets inside it.
+    @MainActor static var windowHeight: CGFloat {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let scene = scenes.first { $0.activationState == .foregroundActive } ?? scenes.first
+        return scene?.coordinateSpace.bounds.height ?? 800
+    }
+}
+
+extension View {
+    /// Mac only: give a sheet a fixed size that always fits inside the window.
+    ///
+    /// With "Optimize Interface for Mac", a sheet holding a Form was sized taller than the window,
+    /// so its lower half was clipped by the window edge instead of scrolling (the New Host form
+    /// stopped below Username, and Tab could not reach the hidden fields). A fixed frame that is
+    /// shorter than the window makes the Form scroll inside the sheet. iPhone and iPad are unchanged.
+    @MainActor @ViewBuilder func macSheetSize(width: CGFloat = 560, height: CGFloat = 640) -> some View {
+        #if targetEnvironment(macCatalyst)
+        self.frame(width: width, height: min(height, max(320, Platform.windowHeight - 100)))
+        #else
+        self
         #endif
     }
 }

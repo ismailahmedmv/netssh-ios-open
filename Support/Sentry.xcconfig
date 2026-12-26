@@ -1,0 +1,5 @@
+// The key (DSN) for crash reports, see the README. Without one, crash reports are off and their switch is hidden.
+// To add your own, make SentryKey.xcconfig beside this file with the line: SENTRY_DSN = https:/$()/... (git ignores it).
+// A build can also get the key from its command line: xcodebuild SENTRY_DSN='https://...'
+SENTRY_DSN =
+#include? "SentryKey.xcconfig"

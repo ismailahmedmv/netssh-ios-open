@@ -1,0 +1,200 @@
+import SwiftUI
+
+// MARK: - iPad and Mac layout
+//
+// iPhone (and iPad in a narrow Split View / Slide Over) keeps the original tab bar with the
+// terminal in a full-screen cover. When the window is regular width (iPad full screen, a wide
+// split, or a Mac window) the app switches to a sidebar + detail layout, and open sessions are
+// listed in the sidebar so the terminal sits next to the hosts list instead of covering it.
+
+enum SidebarItem: Hashable {
+    case hosts, keychain, forwards, snippets, knownHosts, logs
+    case connections, account, settings
+    case session(UUID)
+}
+
+struct SplitRootView: View {
+    @EnvironmentObject var v: Vault
+    @EnvironmentObject var sessions: Sessions
+    @Binding var selection: SidebarItem?
+    @State var columns: NavigationSplitViewVisibility = .all
+
+    var body: some View {
+        NavigationSplitView(columnVisibility: $columns) {
+            List(selection: $selection) {
+                Section("Vault") {
+                    row(.hosts, "Hosts", "server.rack", .blue, v.hosts.count)
+                    row(.keychain, "Keychain", "key.fill", .orange, v.keys.count + v.identities.count)
+                    row(.forwards, "Port Forwarding", "arrow.right.circle.fill", .green, v.forwards.count)
+                    row(.snippets, "Snippets", "curlybraces", .purple, v.snippets.count)
+                    row(.knownHosts, "Known Hosts", "touchid", .gray, v.knownHosts.count)
+                    row(.logs, "Logs", "clock.fill", .secondary, v.logs.count)
+                }
+                Section("Connections") {
+                    row(.connections, "Quick Connect", "bolt.horizontal.fill", .teal, 0)
+                    ForEach(Array(sessions.open.enumerated()), id: \.element.id) { i, s in
+                        SessionSidebarRow(session: s, index: i)
+                            .tag(SidebarItem.session(s.id))
+                            .contextMenu {
+                                Button("Duplicate Session", systemImage: "plus.square.on.square") { sessions.connect(s.host) }
+                                Button("Close Session", systemImage: "xmark", role: .destructive) { sessions.close(s) }
+                            }
+                    }
+                }
+                Section("Profile") {
+                    row(.account, "Account & Sync", "arrow.triangle.2.circlepath.circle.fill", .indigo, 0)
+                    row(.settings, "Settings", "gearshape.fill", .gray, 0)
+                }
+            }
+            .navigationTitle("NET SSH")
+            .navigationSplitViewColumnWidth(min: 220, ideal: 260, max: 340)
+        } detail: {
+            detail
+        }
+        .navigationSplitViewStyle(.balanced)
+    }
+
+    @ViewBuilder var detail: some View {
+        switch selection ?? .hosts {
+        case .session(let id):
+            if let s = sessions.open.first(where: { $0.id == id }) {
+                TerminalScreen(session: s, embedded: true).id(s.id)
+            } else {
+                ContentUnavailableView("No session", systemImage: "terminal", description: Text("Pick a host to connect."))
+            }
+        case let item:
+            NavigationStack { page(item) }.id(item)
+        }
+    }
+
+    @ViewBuilder func page(_ item: SidebarItem) -> some View {
+        switch item {
+        case .hosts: HostsView()
+        case .keychain: KeychainView()
+        case .forwards: ForwardsView()
+        case .snippets: SnippetsView()
+        case .knownHosts: KnownHostsView()
+        case .logs: LogsView()
+        case .connections: ConnectionsView()
+        case .account: AccountView()
+        case .settings: SettingsView()
+        case .session: EmptyView()
+        }
+    }
+
+    func row(_ item: SidebarItem, _ t: String, _ icon: String, _ c: SwiftUI.Color, _ n: Int) -> some View {
+        HStack {
+            Image(systemName: icon).foregroundStyle(.white).frame(width: 26, height: 26).background(c, in: .rect(cornerRadius: 6))
+            Text(t)
+            Spacer()
+            if n > 0 { Text("\(n)").foregroundStyle(.secondary).font(.callout) }
+        }
+        .tag(item)
+    }
+}
+
+struct SessionSidebarRow: View {
+    @ObservedObject var session: TerminalSession
+    let index: Int
+    var body: some View {
+        HStack {
+            HostIcon(host: session.host).scaleEffect(0.8).frame(width: 30, height: 30)
+            VStack(alignment: .leading) {
+                Text(session.host.title).lineLimit(1)
+                Text(session.status).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer()
+            Circle().fill(session.connected ? .green : .orange).frame(width: 8)
+        }
+        .help(index < 9 ? "⌘\(index + 1)" : "")
+    }
+}
+
+// MARK: - Keyboard shortcuts and the Mac menu bar
+//
+// Menu commands are posted as notifications so the views that own the state (sheets, the
+// terminal) can react without the scene having to know about them.
+
+extension Notification.Name {
+    static let netNewHost = Notification.Name("netssh.newHost")
+    static let netQuickConnect = Notification.Name("netssh.quickConnect")
+    static let netShowSettings = Notification.Name("netssh.showSettings")
+    static let netShowSnippets = Notification.Name("netssh.showSnippets")
+    static let netShowSFTP = Notification.Name("netssh.showSFTP")
+}
+
+struct NETSSHCommands: Commands {
+    @ObservedObject var sessions: Sessions
+    @ObservedObject var vault: Vault
+
+    var body: some Commands {
+        CommandGroup(replacing: .newItem) {
+            Button("New Host") { post(.netNewHost) }.keyboardShortcut("n")
+            Button("Quick Connect…") { post(.netQuickConnect) }.keyboardShortcut("k")
+        }
+        CommandGroup(replacing: .appSettings) {
+            Button("Settings…") { post(.netShowSettings) }.keyboardShortcut(",")
+        }
+        CommandMenu("Session") {
+            Button("Snippets…") { post(.netShowSnippets) }
+                .keyboardShortcut("s", modifiers: [.command, .shift]).disabled(sessions.active == nil)
+            Button("SFTP Files…") { post(.netShowSFTP) }
+                .keyboardShortcut("f", modifiers: [.command, .shift]).disabled(!(sessions.active?.connected ?? false))
+            Button("Duplicate Session") { if let s = sessions.active { sessions.connect(s.host) } }
+                .keyboardShortcut("d", modifiers: [.command, .shift]).disabled(sessions.active == nil)
+            Button("Close Session") { if let s = sessions.active { sessions.close(s) } }
+                .keyboardShortcut("w", modifiers: [.command, .option]).disabled(sessions.active == nil)
+            Divider()
+            Button("Previous Session") { sessions.cycle(-1) }
+                .keyboardShortcut("[", modifiers: [.command, .shift]).disabled(sessions.open.count < 2)
+            Button("Next Session") { sessions.cycle(1) }
+                .keyboardShortcut("]", modifiers: [.command, .shift]).disabled(sessions.open.count < 2)
+            ForEach(Array(sessions.open.prefix(9).enumerated()), id: \.element.id) { i, s in
+                Button(s.host.title) { sessions.active = s }
+                    .keyboardShortcut(KeyEquivalent(Character("\(i + 1)")), modifiers: .command)
+            }
+        }
+        CommandGroup(after: .toolbar) {
+            Button("Bigger Text") { zoom(1) }.keyboardShortcut("+")
+            Button("Smaller Text") { zoom(-1) }.keyboardShortcut("-")
+            Button("Default Text Size") { vault.settings.fontSize = 13; sessions.open.forEach { $0.applyAppearance() } }
+                .keyboardShortcut("0")
+        }
+    }
+
+    func post(_ n: Notification.Name) { NotificationCenter.default.post(name: n, object: nil) }
+    func zoom(_ d: Double) {
+        vault.settings.fontSize = min(21, max(4, vault.settings.fontSize + d))
+        sessions.open.forEach { $0.applyAppearance() }
+    }
+}
+
+extension Sessions {
+    /// Moves to the previous (-1) or next (+1) open session, wrapping around.
+    func cycle(_ step: Int) {
+        guard !open.isEmpty else { return }
+        let i = open.firstIndex { $0.id == active?.id } ?? 0
+        active = open[(i + step + open.count) % open.count]
+    }
+}
+
+// MARK: - Platform helpers
+
+enum Platform {
+    static var isMac: Bool {
+        #if targetEnvironment(macCatalyst)
+        return true
+        #else
+        return ProcessInfo.processInfo.isiOSAppOnMac
+        #endif
+    }
+
+    /// Keeps the Mac window wide enough for the sidebar layout (below this it would fall back to tabs).
+    @MainActor static func setMacMinimumWindowSize() {
+        #if targetEnvironment(macCatalyst)
+        for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
+            scene.sizeRestrictions?.minimumSize = CGSize(width: 760, height: 480)
+        }
+        #endif
+    }
+}

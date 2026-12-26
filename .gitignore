@@ -1,0 +1,17 @@
+build-sim/
+build*.log
+*.xcodeproj/xcuserdata/
+*.xcodeproj/project.xcworkspace/xcuserdata/
+DerivedData/
+.DS_Store
+*.p8
+build/
+build-sim/
+*.ipa
+*.xcarchive
+screenshots-raw/
+
+# local Claude settings
+.claude/settings.local.json
+*.log
+rel/

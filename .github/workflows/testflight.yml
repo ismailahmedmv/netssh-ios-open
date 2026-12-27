@@ -1,0 +1,99 @@
+name: TestFlight, internal testers only
+
+# Signs the iPhone and iPad app with the iOS 27 SDK and uploads it to TestFlight for internal testing only.
+# Nothing here can send a build to outside testers or to App Review.
+#
+# - Started by hand only, from the main branch. Pull requests and forks can't start it.
+# - The Apple key is in the environment "testflight". GitHub hands it over only after the owner approves that run, and only
+#   on main. Set the environment up BEFORE adding the key: required reviewer, main branch only, no administrator bypass.
+# - The app and its packages are built in the first job, which has no key. The second job, which has the key, runs no code
+#   from this repository or its packages: it only signs and uploads the finished archive.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: testflight
+  cancel-in-progress: false
+
+jobs:
+  archive:
+    name: Build without the key
+    if: ${{ !github.event.repository.private && github.ref == 'refs/heads/main' }}
+    runs-on: xcode-27
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # 1.1 build 2 came from a Mac, so numbers here start above it. A new number needs a new run, not a re-run.
+      - name: Archive
+        run: |
+          scripts/archive-ios.sh "$PWD/NETSSH.xcarchive" "$((GITHUB_RUN_NUMBER + 10))"
+          tar -czf NETSSH.xcarchive.tgz NETSSH.xcarchive
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unsigned-archive
+          path: NETSSH.xcarchive.tgz
+          if-no-files-found: error
+          retention-days: 1
+
+  upload:
+    name: Sign and upload to TestFlight
+    needs: archive
+    runs-on: xcode-27
+    timeout-minutes: 45
+    environment: testflight
+    permissions: {}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: unsigned-archive
+      - name: Prepare the export
+        run: |
+          tar -xzf NETSSH.xcarchive.tgz
+          # Stop if this Xcode no longer knows the setting that keeps a build internal.
+          xcodebuild -help | grep -q testFlightInternalTestingOnly || { echo "::error::testFlightInternalTestingOnly is not supported"; exit 1; }
+          cat > options.plist <<'PLIST'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>destination</key><string>export</string>
+            <key>testFlightInternalTestingOnly</key><true/>
+            <key>teamID</key><string>28N8SZTF84</string>
+            <key>signingStyle</key><string>automatic</string>
+            <key>iCloudContainerEnvironment</key><string>Production</string>
+            <key>manageAppVersionAndBuildNumber</key><false/>
+            <key>uploadSymbols</key><true/>
+          </dict></plist>
+          PLIST
+          plutil -lint options.plist
+      - name: Sign, check and upload
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          set -euo pipefail
+          [ -n "$ASC_KEY_ID" ] && [ -n "$ASC_ISSUER_ID" ] && [ -n "$ASC_KEY_P8" ] || { echo "::error::The key is not set up in the testflight environment"; exit 1; }
+          KEY="$RUNNER_TEMP/asc-key.p8"; trap 'rm -f "$KEY"' EXIT
+          (umask 077; printf '%s\n' "$ASC_KEY_P8" > "$KEY"); unset ASC_KEY_P8
+          export_app() {  # $1: options, $2: folder
+            xcodebuild -exportArchive -archivePath NETSSH.xcarchive -exportOptionsPlist "$1" -exportPath "$2" \
+              -allowProvisioningUpdates -authenticationKeyPath "$KEY" -authenticationKeyID "$ASC_KEY_ID" \
+              -authenticationKeyIssuerID "$ASC_ISSUER_ID" > export.log 2>&1 \
+              || { grep -E "^error:|error: |\*\* " export.log | head -20; exit 1; }
+          }
+          export_app options.plist signed
+          mkdir check; unzip -q signed/*.ipa -d check
+          codesign --verify --strict "check/Payload/NET SSH.app"
+          codesign -d --entitlements - --xml "check/Payload/NET SSH.app" 2>/dev/null > entitlements.plist
+          for e in com.apple.developer.icloud-services com.apple.developer.applesignin; do
+            grep -q "$e" entitlements.plist || { echo "::error::The signed app lacks $e. Nothing was uploaded."; exit 1; }
+          done
+          plutil -replace destination -string upload options.plist
+          export_app options.plist uploaded
+          echo "Uploaded for internal TestFlight testing." | tee -a "$GITHUB_STEP_SUMMARY"

@@ -55,7 +55,7 @@ jobs:
         run: |
           tar -xzf NETSSH.xcarchive.tgz
           # Stop if this Xcode no longer knows the setting that keeps a build internal.
-          xcodebuild -help > help.txt; grep -q testFlightInternalTestingOnly help.txt || { echo "::error::testFlightInternalTestingOnly is not supported"; exit 1; }
+          xcodebuild -help > help.txt || true; grep -q testFlightInternalTestingOnly help.txt || { echo "::error::testFlightInternalTestingOnly is not supported"; exit 1; }
           cat > options.plist <<'PLIST'
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

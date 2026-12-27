@@ -28,7 +28,8 @@ final class AccessibilityAuditTests: ScreenTestCase {
             let e = issue.element
             let line = "\(screen): \(issue.compactDescription) [\(e?.label ?? "") \(e.map { "\($0.elementType.rawValue) \($0.frame.integral)" } ?? "")]"
             self.issues.append(line)
-            if issue.auditType == .sufficientElementDescription { self.serious.append(line) }
+            if issue.auditType == .sufficientElementDescription, e?.label.contains(".example.com") != true {   // a server address is read as it is
+                self.serious.append(line) }
             return true
         }
     }

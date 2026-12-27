@@ -104,8 +104,17 @@ class ScreenTestCase: XCTestCase {
     }
     func field(_ name: String, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
         let p = NSPredicate(format: "placeholderValue == %@ OR label == %@", name, name)
-        for q in [app.textFields.matching(p), app.secureTextFields.matching(p)] {
-            if let e = q.allElementsBoundByIndex.first(where: { $0.exists && $0.isHittable }) { return e }
+        for _ in 0..<5 {
+            let keyboard = app.keyboards.firstMatch.exists ? app.keyboards.firstMatch.frame.minY : .infinity
+            var hidden = false
+            for q in [app.textFields.matching(p), app.secureTextFields.matching(p)] {
+                for e in q.allElementsBoundByIndex where e.exists {
+                    if e.isHittable, e.frame.midY < keyboard - 50 { return e }
+                    hidden = true
+                }
+            }
+            if keyboard == .infinity, !hidden { break }
+            swipeUpInForm()
         }
         return find(app.descendants(matching: .any).matching(p), name, file: file, line: line)
     }
@@ -128,7 +137,8 @@ class ScreenTestCase: XCTestCase {
     /// A short swipe in the part right of the sidebar, starting where no slider is.
     func swipeUpInForm() {
         let x = split ? 0.97 : 0.02
-        app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.7)).press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.35)))
+        let (from, to) = app.keyboards.firstMatch.exists ? (0.5, 0.3) : (0.7, 0.35)   // not on the keyboard
+        app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: from)).press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: to)))
     }
     func flip(_ name: String, file: StaticString = #filePath, line: UInt = #line) {
         let s = scroll(to: { app.switches[name].firstMatch }, name, file: file, line: line)

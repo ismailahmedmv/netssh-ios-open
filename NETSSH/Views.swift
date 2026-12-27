@@ -246,6 +246,7 @@ struct HostsView: View {
                         Label("\(g.name)  ·  \(counted(v.hosts.filter { $0.groupID == g.id }.count, "host", "hosts"))", systemImage: "folder.fill")
                             .swipeActions { Button("Delete") { askDelete(g) }.tint(.red) }
                     }
+                    .glassRow()
                 }
             }
             Section("Hosts") {
@@ -266,6 +267,7 @@ struct HostsView: View {
                             Spacer()
                             if sessions.open.contains(where: { $0.host.id == h.id && $0.connected }) { Circle().fill(.green).frame(width: 8) }
                         }
+                        .foregroundStyle(SwiftUI.Color.primary)   // a row, not a blue link
                     }
                     .swipeActions {
                         Button("Delete") { askDelete(h) }.tint(.red)
@@ -626,6 +628,7 @@ struct GenerateKeyView: View {
 }
 
 struct PasteKeyView: View {
+    @FocusState var typing: Bool
     @EnvironmentObject var v: Vault
     @Environment(\.dismiss) var dismiss
     @State var label = ""
@@ -635,12 +638,13 @@ struct PasteKeyView: View {
     var body: some View {
         NavigationStack {
             Form {
-                TextField("Label", text: $label)
+                TextField("Label", text: $label).focused($typing)
                 Section("Private key (OpenSSH format)") {
                     TextEditor(text: $pem).font(.system(.caption, design: .monospaced)).frame(minHeight: 160)
+                        .focused($typing).accessibilityLabel("Private key")
                     Button("Paste from clipboard") { pem = UIPasteboard.general.string ?? "" }
                 }
-                SecureField("Passphrase (optional)", text: $passphrase)
+                SecureField("Passphrase (optional)", text: $passphrase).focused($typing)
                 if let error { Text(error).foregroundStyle(.red) }
             }
             .netBG().navigationTitle("Paste Key")
@@ -651,6 +655,7 @@ struct PasteKeyView: View {
         }
     }
     func save() {
+        typing = false   // the keyboard would hide what is wrong
         let read: KeyTools.Private
         do { read = try KeyTools.read(pem, passphrase: passphrase) } catch { self.error = error.localizedDescription; return }
         let k = SSHKey(label: label.isEmpty ? read.type : label, type: read.type, publicKey: read.publicLine)
@@ -717,7 +722,7 @@ struct SnippetEditor: View {
                 TextField("Name", text: $snippet.name)
                 TextField("Package (optional)", text: $snippet.package)
                 Section(footer: Text("Use {{variable}} to be asked for a value when it runs.")) {
-                    TextEditor(text: $snippet.script).font(.system(.body, design: .monospaced)).frame(minHeight: 140)
+                    TextEditor(text: $snippet.script).font(.system(.body, design: .monospaced)).frame(minHeight: 140).accessibilityLabel("Script")
                         .textInputAutocapitalization(.never).autocorrectionDisabled()
                 }
             }
@@ -866,6 +871,7 @@ struct ConnectionsView: View {
                         Button { sessions.active = s } label: {
                             HStack { HostIcon(host: s.host); VStack(alignment: .leading) { Text(s.host.title); Text(s.status).font(.caption).foregroundStyle(.secondary) }
                                 Spacer(); Circle().fill(s.connected ? .green : .orange).frame(width: 8) }
+                                .foregroundStyle(SwiftUI.Color.primary)
                         }
                         .swipeActions { Button("Close", role: .destructive) { sessions.close(s) } }
                     }
@@ -875,7 +881,7 @@ struct ConnectionsView: View {
             if !recent.isEmpty {
                 Section("Recent connections") {
                     ForEach(Array(recent)) { h in
-                        Button { sessions.connect(h) } label: { HStack { HostIcon(host: h); VStack(alignment: .leading) { Text(h.title); Text("ssh \(h.username.isEmpty ? "" : h.username + "@")\(h.hostname) -p \(h.port)").font(.caption).foregroundStyle(.secondary) } } }
+                        Button { sessions.connect(h) } label: { HStack { HostIcon(host: h); VStack(alignment: .leading) { Text(h.title); Text("ssh \(h.username.isEmpty ? "" : h.username + "@")\(h.hostname) -p \(h.port)").font(.caption).foregroundStyle(.secondary) } }.foregroundStyle(SwiftUI.Color.primary) }
                     }
                 }
             }

@@ -131,13 +131,14 @@ final class WalkTests: ScreenTestCase {
         open("Hosts"); menu("Cloud PC", "Duplicate")   // makes the new version write the file
         eventually("The copy is saved") { try savedList("hosts").count == 3 }
         let before = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(old.utf8)) as? [String: Any]), after = try saved()
-        for list in ["groups", "keys", "identities", "snippets", "forwards", "knownHosts", "logs"] {
-            for item in before[list] as! [NSDictionary] {
-                XCTAssertTrue((after[list] as! [NSDictionary]).contains { new in item.allKeys.allSatisfy { new[$0] as? NSObject == item[$0] as? NSObject } }, "\(list) changed")
+        for list in ["hosts", "groups", "keys", "identities", "snippets", "forwards", "knownHosts", "logs"] {
+            let new = try XCTUnwrap(after[list] as? [NSDictionary])
+            for item in try XCTUnwrap(before[list] as? [NSDictionary]) {
+                XCTAssertTrue(new.contains { n in item.allKeys.allSatisfy { n[$0] as? NSObject == item[$0] as? NSObject } }, "\(list) changed")
             }
         }
-        for item in before["hosts"] as! [NSDictionary] { XCTAssertTrue((after["hosts"] as! [NSDictionary]).contains { new in item.allKeys.allSatisfy { new[$0] as? NSObject == item[$0] as? NSObject } }, "A host changed") }
-        for (k, v) in before["settings"] as! [String: NSObject] { XCTAssertEqual((after["settings"] as! [String: NSObject])[k], v, k) }
+        let settings = try XCTUnwrap(after["settings"] as? [String: NSObject])
+        for (k, v) in try XCTUnwrap(before["settings"] as? [String: NSObject]) { XCTAssertEqual(settings[k], v, k) }
     }
 
     private func menu(_ host: String, _ item: String) { row(host).press(forDuration: 1.2); button(item).tap() }

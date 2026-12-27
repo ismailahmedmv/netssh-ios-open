@@ -1,0 +1,46 @@
+name: Security checks
+
+# Two scans on every pull request, on every change to main and once a week, because holes in old libraries become known
+# without any change here. Free: GitHub's standard Linux machine and two free tools, no account.
+#
+# This also runs for pull requests from strangers. So it must never get a secret, an environment, a Google or Apple sign-in,
+# or more than read access, and it must never use pull_request_target.
+# The logs are public. They say how many problems were found, not which or where: run the same script on your own computer.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "23 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  keys:
+    name: Leaked keys
+    if: ${{ !github.event.repository.private }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0   # a key that was added and removed again is still public
+          persist-credentials: false
+      - run: scripts/secrets-scan.sh --ci
+
+  libraries:
+    name: Known holes in libraries
+    if: ${{ !github.event.repository.private }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: python3 scripts/library-scan.py --count-only

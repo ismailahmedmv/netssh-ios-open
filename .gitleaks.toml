@@ -1,0 +1,44 @@
+# gitleaks rules for NET SSH: the built-in rules plus a few for the services this project uses.
+# Run with scripts/secrets-scan.sh. The allowlist is the baseline: what was already there and is harmless, value by value, so
+# that a new key is reported wherever it is, in the tests too. Add only values that are public by design or made up, and say why.
+# NEVER add a real key to make a check pass: replace that key instead.
+title = "NET SSH"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "supabase-management-token"
+description = "Supabase Management API personal access token"
+regex = '''\bsbp_[0-9a-f]{40}\b'''
+keywords = ["sbp_"]
+
+[[rules]]
+id = "supabase-service-role-key"
+description = "Supabase service_role JWT. Never put it in an app or a commit."
+# base64 of "role":"service_role" at either of the three byte alignments
+regex = '''eyJ[A-Za-z0-9_-]*(?:InJvbGUiOiJzZXJ2aWNlX3JvbGUi|Jyb2xlIjoic2VydmljZV9yb2xl|icm9sZSI6InNlcnZpY2Vfcm9s)[A-Za-z0-9_-]*\.[A-Za-z0-9_-]+'''
+keywords = ["eyj"]
+
+[[rules]]
+id = "sentry-auth-token"
+description = "Sentry organization or user auth token. DSNs are public and fine."
+regex = '''\b(?:sntrys_[A-Za-z0-9+/=_-]{40,}|sntryu_[0-9a-f]{64})\b'''
+keywords = ["sntrys_", "sntryu_"]
+
+[allowlist]
+description = "Public by design, or fake test data"
+paths = [
+  '''(^|/)build(-sim|-ci)?/''',
+  '''(^|/)\.build/''',
+  '''\.xcresult/''',
+]
+regexes = [
+  # Made-up account names in VaultCompatibilityTests.swift, and the made-up key of the sync test data.
+  '''^key-9D8C7B6A-5F4E-4D3C-2B1A-222222222222$''',
+  '''^id-pw-3C4D5E6F-7081-4293-A4B5-333333333333$''',
+  '''^18465cade096c185b5f60765891fca3f74477e23fd9b6fc88faf7831a91753ac$''',
+  # The Supabase anon key in Sync.swift: public by design, RLS protects the data. This matches only a token whose
+  # payload starts {"iss":"supabase","ref":"eodluarkjqjraknqukmq","role":"anon", so a service_role key still fails.
+  '''eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImVvZGx1YXJranFqcmFrbnF1a21xIiwicm9sZSI6ImFub24i''',
+]

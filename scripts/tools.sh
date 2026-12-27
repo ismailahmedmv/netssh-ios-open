@@ -4,7 +4,7 @@
 #   scripts/tools.sh swiftlint  ->  path to swiftlint
 # No Homebrew needed. Works on the Mac (Apple silicon or Intel) and in Linux cloud sessions.
 # To upgrade a tool: change its version and the three hashes below in one commit (hashes are on the release page,
-# or run `shasum -a 256` on the downloaded files), then run scripts/lint.sh.
+# or run `shasum -a 256` on the downloaded files), then run scripts/lint.sh and scripts/secrets-scan.sh.
 set -euo pipefail
 
 GITLEAKS_VERSION=8.30.1

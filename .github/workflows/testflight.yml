@@ -7,9 +7,10 @@ run-name: ${{ inputs.upload && 'TestFlight upload' || 'TestFlight try-out, no up
 # - Started by hand only, from the main branch. Pull requests and forks can't start it.
 # - The Apple key is in the environment "testflight", which must allow only the main branch. No person approves a run, so
 #   whatever is merged into main can reach the key: read every change to .github/ and to scripts/testflight.py with that in mind.
-# - The app and its packages are built in the first job, which has no key. The second job has the key and runs no code from this
-#   repository or its packages: it only signs and uploads the finished archives. The third has the key and runs only
-#   scripts/testflight.py, which waits for Apple and gives the builds to the team's own testers.
+# - The app and its packages are built in a job that has no key. The next job has the key and runs no code from this repository
+#   or its packages: it only signs and uploads the finished archive. The one after that has the key and runs only
+#   scripts/testflight.py, which waits for Apple and gives the build to the team's own testers.
+# - The iPhone and iPad app comes first. The Mac app starts once that is uploaded, also if it failed, because free Macs are scarce.
 # - It uploads only what has passed the tests and scans, and nothing that an earlier run gave to the testers already.
 # - The release script starts it with all three inputs. Started by hand, it is a try-out unless Upload is switched on.
 on:
@@ -64,15 +65,15 @@ jobs:
             | select(.display_title == \"$TITLE\")] | length")
           [ "$before" = 0 ] || { echo "::error::The testers have this code already. Nothing was built."; exit 1; }
 
-  archive:
+  archive-phone:
     name: Build without the key (${{ matrix.platform }})
     needs: check
     runs-on: xcode-27
     timeout-minutes: 90
     strategy:
       matrix:
-        platform: [ios, mac]
-    steps:
+        platform: [ios]
+    steps: &archive
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -88,18 +89,17 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  upload:
+  upload-phone:
     name: ${{ inputs.upload && 'Sign and upload' || 'Sign, no upload' }} (${{ matrix.platform }})
-    needs: archive
+    needs: archive-phone
     runs-on: xcode-27
     timeout-minutes: 45
     strategy:
-      fail-fast: false
       matrix:
-        platform: [ios, mac]
+        platform: [ios]
     environment: testflight
     permissions: {}
-    steps:
+    steps: &upload
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: unsigned-archive-${{ matrix.platform }}
@@ -167,17 +167,19 @@ jobs:
           fi
           echo "Uploaded the $PLATFORM app for internal TestFlight testing." | tee -a "$GITHUB_STEP_SUMMARY"
 
-  testers:
-    name: Wait for Apple, then give it to the testers
-    needs: upload
-    # Also when only one of the two uploads worked. Running it again uploads nothing.
-    if: ${{ !cancelled() && inputs.upload && needs.upload.result != 'skipped' }}
+  testers-phone:   # running it again uploads nothing
+    name: Wait for Apple, then give it to the testers (${{ matrix.platform }})
+    needs: upload-phone
+    if: ${{ inputs.upload }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    strategy:
+      matrix:
+        platform: [ios]
     environment: testflight
     permissions:
       contents: read
-    steps:
+    steps: &testers
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -190,4 +192,42 @@ jobs:
           NOTES: ${{ inputs.notes }}
         run: |
           set -o pipefail
-          python3 -I scripts/testflight.py "$((GITHUB_RUN_NUMBER + 10))" ios mac | tee -a "$GITHUB_STEP_SUMMARY"
+          python3 -I scripts/testflight.py "$((GITHUB_RUN_NUMBER + 10))" ${{ matrix.platform }} | tee -a "$GITHUB_STEP_SUMMARY"
+
+  archive-mac:
+    name: Build without the key (${{ matrix.platform }})
+    needs: [check, upload-phone]
+    if: ${{ !cancelled() && needs.check.result == 'success' }}
+    runs-on: xcode-27
+    timeout-minutes: 90
+    strategy:
+      matrix:
+        platform: [mac]
+    steps: *archive
+
+  upload-mac:
+    name: ${{ inputs.upload && 'Sign and upload' || 'Sign, no upload' }} (${{ matrix.platform }})
+    needs: archive-mac
+    if: ${{ !cancelled() && needs.archive-mac.result == 'success' }}
+    runs-on: xcode-27
+    timeout-minutes: 45
+    strategy:
+      matrix:
+        platform: [mac]
+    environment: testflight
+    permissions: {}
+    steps: *upload
+
+  testers-mac:
+    name: Wait for Apple, then give it to the testers (${{ matrix.platform }})
+    needs: upload-mac
+    if: ${{ !cancelled() && inputs.upload && needs.upload-mac.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      matrix:
+        platform: [mac]
+    environment: testflight
+    permissions:
+      contents: read
+    steps: *testers

@@ -3,8 +3,8 @@
 
     testflight.py BUILD ios [mac]    needs ASC_KEY_ID, ASC_ISSUER_ID and ASC_KEY_P8. NOTES: what to test
 
-Used by .github/workflows/testflight.yml. It never uploads, never adds a tester or a group, and never sends a build to outside
-testers or to App Review: it stops if a build isn't marked for internal testing only. Running it again does no harm.
+Used by .github/workflows/testflight.yml. It never uploads, never adds a person or makes a group, and never sends a build to
+outside testers or to App Review: it stops if a build isn't marked for internal testing only. Running it again does no harm.
 """
 import base64, json, os, subprocess, sys, tempfile, time, urllib.error, urllib.parse, urllib.request
 

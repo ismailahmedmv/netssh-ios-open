@@ -10,7 +10,8 @@ run-name: ${{ inputs.upload && 'TestFlight upload' || 'TestFlight try-out, no up
 # - The app and its packages are built in the first job, which has no key. The second job has the key and runs no code from this
 #   repository or its packages: it only signs and uploads the finished archives. The third has the key and runs only
 #   scripts/testflight.py, which waits for Apple and gives the builds to the team's own testers.
-# - The release script starts it with all three inputs. Started by hand, they can stay as they are.
+# - It uploads only what has passed the tests and scans, and the same code only once.
+# - The release script starts it with all three inputs. Started by hand, it is a try-out unless Upload is switched on.
 on:
   workflow_dispatch:
     inputs:
@@ -23,7 +24,7 @@ on:
       upload:
         description: Upload. Off = build and sign, then stop
         type: boolean
-        default: true
+        default: false
 
 permissions:
   contents: read
@@ -33,20 +34,45 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  archive:
-    name: Build without the key (${{ matrix.platform }})
+  check:
+    name: May this be built?
     if: ${{ !github.event.repository.private && github.ref == 'refs/heads/main' }}
-    runs-on: xcode-27
-    timeout-minutes: 90
-    strategy:
-      matrix:
-        platform: [ios, mac]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
     steps:
       - name: Is this the commit that was asked for?
         env:
           WANTED: ${{ inputs.commit }}
         run: |
           [ -z "$WANTED" ] || [ "$WANTED" = "$GITHUB_SHA" ] || { echo "::error::main is at $GITHUB_SHA now. Nothing was built."; exit 1; }
+      - name: Has exactly this code passed the tests and scans, and is it new to the testers?
+        if: ${{ inputs.upload }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TITLE: TestFlight upload
+        run: |
+          TREE=$(gh api "repos/$GITHUB_REPOSITORY/git/commits/$GITHUB_SHA" --jq .tree.sha)
+          for file in security.yml apple.yml; do
+            passed=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$file/runs?status=success&per_page=100" --jq "[.workflow_runs[]
+              | select(.head_commit.tree_id == \"$TREE\" and .head_repository.full_name == \"$GITHUB_REPOSITORY\")] | length")
+            [ "$passed" -gt 0 ] || { echo "::error::$file hasn't passed for this code. Run it first. Nothing was built."; exit 1; }
+          done
+          before=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/testflight.yml/runs?status=success&head_sha=$GITHUB_SHA" --jq "[.workflow_runs[]
+            | select(.display_title == \"$TITLE\")] | length")
+          [ "$before" = 0 ] || { echo "::error::The testers have this code already. Nothing was built."; exit 1; }
+
+  archive:
+    name: Build without the key (${{ matrix.platform }})
+    needs: check
+    runs-on: xcode-27
+    timeout-minutes: 90
+    strategy:
+      matrix:
+        platform: [ios, mac]
+    steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -112,10 +138,10 @@ jobs:
           export_app() {  # $1: options, $2: folder
             xcodebuild -exportArchive -archivePath NETSSH.xcarchive -exportOptionsPlist "$1" -exportPath "$2" \
               -allowProvisioningUpdates -authenticationKeyPath "$KEY" -authenticationKeyID "$ASC_KEY_ID" \
-              -authenticationKeyIssuerID "$ASC_ISSUER_ID" > export.log 2>&1 \
-              || { grep -E "^error:|error: |\*\* " export.log | head -20; exit 1; }
+              -authenticationKeyIssuerID "$ASC_ISSUER_ID" > export.log 2>&1
           }
-          export_app options.plist signed
+          why() { grep -E "^error:|error: |\*\* " export.log | head -20; exit 1; }
+          export_app options.plist signed || why
           NEEDED="com.apple.developer.icloud-services com.apple.developer.applesignin"
           if [ "$PLATFORM" = mac ]; then
             pkgutil --check-signature signed/*.pkg > /dev/null || { echo "::error::The Mac installer isn't signed. Nothing was uploaded."; exit 1; }
@@ -134,7 +160,11 @@ jobs:
             echo "Signed the $PLATFORM app. Nothing was uploaded, as asked." | tee -a "$GITHUB_STEP_SUMMARY"; exit 0
           fi
           plutil -replace destination -string upload options.plist
-          export_app options.plist uploaded
+          if ! export_app options.plist uploaded; then
+            # On a second try Apple may have it already, although the first one ended with an error. The last job checks if that is so.
+            [ "$GITHUB_RUN_ATTEMPT" -gt 1 ] && grep -qiE "already been (used|uploaded)|already uploaded|redundant binary|must be higher" export.log || why
+            echo "Apple already has this build of the $PLATFORM app from the first try." | tee -a "$GITHUB_STEP_SUMMARY"; exit 0
+          fi
           echo "Uploaded the $PLATFORM app for internal TestFlight testing." | tee -a "$GITHUB_STEP_SUMMARY"
 
   testers:

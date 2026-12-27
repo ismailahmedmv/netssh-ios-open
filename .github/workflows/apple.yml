@@ -68,9 +68,6 @@ jobs:
           - name: Mac build
             destination: platform=macOS,variant=Mac Catalyst
             file: mac
-          - name: iPhone and iPad device build
-            destination: generic/platform=iOS
-            file: device
     steps:
       - uses: actions/checkout@v7
       - name: Build the release version, unsigned
@@ -88,6 +85,26 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.file }}-log
+          path: build-ci/*.log
+          if-no-files-found: ignore
+          retention-days: 14
+
+  device:
+    name: iPhone and iPad device build
+    if: ${{ !github.event.repository.private }}
+    runs-on: xcode-27
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - name: Archive the release version, without a signing key
+        run: scripts/archive-ios.sh "$PWD/build-ci/NETSSH.xcarchive"
+      - name: Check that this Xcode can make internal-only TestFlight builds
+        run: xcodebuild -help > build-ci/help.txt 2>&1 || true; grep -A 3 testFlightInternalTestingOnly build-ci/help.txt
+      - name: Keep the log if it failed
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: device-log
           path: build-ci/*.log
           if-no-files-found: ignore
           retention-days: 14

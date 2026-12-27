@@ -117,32 +117,7 @@ struct SFTPView: View {
                 if m.path != "/" {
                     Button { Task { await m.up() } } label: { Label("..", systemImage: "arrow.turn.left.up") }
                 }
-                ForEach(m.items) { it in
-                    Button {
-                        Task { await m.open(it) }
-                    } label: {
-                        HStack {
-                            Image(systemName: it.isDir ? "folder.fill" : "doc").foregroundStyle(it.isDir ? NetTheme.accent : .secondary).frame(width: 26)
-                            VStack(alignment: .leading) {
-                                Text(it.name).foregroundStyle(.primary)
-                                if !it.isDir, let s = it.size { Text(ByteCountFormatter.string(fromByteCount: Int64(s), countStyle: .file)).font(.caption).foregroundStyle(.secondary) }
-                            }
-                            Spacer()
-                            if it.isDir { Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary) }
-                        }
-                    }
-                    .tint(.primary)
-                    .accessibilityLabel(it.isDir ? "Folder \(it.name)" : "File \(it.name)")
-                    .swipeActions {
-                        Button("Delete") { askDelete(it) }.tint(.red)
-                        Button("Rename") { renameTo = it.name; renaming = it }.tint(.orange)
-                    }
-                    .contextMenu {
-                        if !it.isDir { Button("Download / Share", systemImage: "square.and.arrow.down") { Task { await m.download(it) } } }
-                        Button("Rename", systemImage: "pencil") { renameTo = it.name; renaming = it }
-                        Button("Delete", systemImage: "trash", role: .destructive) { askDelete(it) }
-                    }
-                }
+                ForEach(m.items) { row($0) }
             }
             .overlay { if m.busy { ProgressView().controlSize(.large) } }
             .refreshable { await m.load() }
@@ -188,6 +163,33 @@ struct SFTPView: View {
         }
         .onDisappear { m.closeWhenIdle() }     // swiped down, or closed by the session lock (closing twice is harmless)
         .interactiveDismissDisabled(m.busy)    // but a swipe can't cut off an upload halfway
+    }
+    // On its own, because older compilers give up on the whole list as one expression.
+    func row(_ it: SFTPItem) -> some View {
+        Button {
+            Task { await m.open(it) }
+        } label: {
+            HStack {
+                Image(systemName: it.isDir ? "folder.fill" : "doc").foregroundStyle(it.isDir ? NetTheme.accent : SwiftUI.Color.secondary).frame(width: 26)
+                VStack(alignment: .leading) {
+                    Text(it.name).foregroundStyle(.primary)
+                    if !it.isDir, let s = it.size { Text(ByteCountFormatter.string(fromByteCount: Int64(s), countStyle: .file)).font(.caption).foregroundStyle(.secondary) }
+                }
+                Spacer()
+                if it.isDir { Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary) }
+            }
+        }
+        .tint(.primary)
+        .accessibilityLabel(it.isDir ? "Folder \(it.name)" : "File \(it.name)")
+        .swipeActions {
+            Button("Delete") { askDelete(it) }.tint(.red)
+            Button("Rename") { renameTo = it.name; renaming = it }.tint(.orange)
+        }
+        .contextMenu {
+            if !it.isDir { Button("Download / Share", systemImage: "square.and.arrow.down") { Task { await m.download(it) } } }
+            Button("Rename", systemImage: "pencil") { renameTo = it.name; renaming = it }
+            Button("Delete", systemImage: "trash", role: .destructive) { askDelete(it) }
+        }
     }
     func askDelete(_ it: SFTPItem) {
         // The full path as it is now: a folder that is still opening may change the current folder before the answer.

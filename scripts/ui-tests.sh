@@ -47,7 +47,7 @@ for k in sorted(ver, key=ver.get, reverse=True):
 ')
   [ -n "$SIM" ] || { echo "No $DEVICE simulator found."; exit 1; }
   DEST="id=$SIM"
-  xcrun simctl boot "$SIM" 2>/dev/null || true
+  [ "$PART" = build ] || xcrun simctl boot "$SIM" 2>/dev/null || true   # a starting simulator slows the build down
 fi
 ARGS=(-project NETSSH.xcodeproj -scheme NETSSH -clonedSourcePackagesDirPath build-ci/SourcePackages -derivedDataPath "$OUT/dd" -destination "$DEST"
       -skipPackagePluginValidation -skipMacroValidation CODE_SIGNING_ALLOWED=NO)

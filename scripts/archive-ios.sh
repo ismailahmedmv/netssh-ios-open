@@ -25,7 +25,8 @@ if [ -d "$APP/Frameworks" ]; then
   find "$APP/Frameworks" -mindepth 1 -maxdepth 1 -print0 | xargs -0 -n1 codesign --force --sign -
 fi
 codesign --force --sign - --entitlements Support/NETSSH.entitlements "$APP"
-codesign -d --entitlements - --xml "$APP" 2>/dev/null | grep -q com.apple.developer.icloud-services \
+codesign -d --entitlements - --xml "$APP" 2>/dev/null > "$OUT/entitlements.plist"
+grep -q com.apple.developer.icloud-services "$OUT/entitlements.plist" \
   || { echo "FAILED: the entitlements are missing"; exit 1; }
 /usr/libexec/PlistBuddy -c "Print CFBundleIdentifier" -c "Print CFBundleShortVersionString" -c "Print CFBundleVersion" "$APP/Info.plist"
 echo "== Archive ready"

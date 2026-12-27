@@ -5,6 +5,9 @@ name: Screens on iPhone, iPad and Mac
 # a store or uploaded, and no secrets are used. The pictures show made-up hosts only.
 on:
   workflow_dispatch:
+  push:
+    branches: [claude/project-thread-uliaw1]
+    paths: [NETSSH/**, NETSSHUITests/**, Packages/**, scripts/**, project.yml, .github/workflows/apple-screens.yml]
 
 permissions:
   contents: read
@@ -15,21 +18,27 @@ concurrency:
 
 # iPhone first, then iPad, then the Mac: free Macs are scarce.
 jobs:
-  build-iphone:   # this run only: the finished build of run 52132809838, which has the same iPhone code
-    name: build iphone
-    runs-on: ubuntu-latest
-    permissions:
-      actions: read
-    steps:
-      - uses: actions/download-artifact@v8
+  build-iphone:
+    name: build iphone   # for iPad too
+    if: ${{ !github.event.repository.private }}
+    runs-on: xcode-27
+    timeout-minutes: 60
+    env:
+      DEVICE: iphone
+    steps: &build
+      - uses: actions/checkout@v7
         with:
-          name: products-iphone
-          path: build-ui
-          run-id: 52132809838
-          github-token: ${{ github.token }}
+          persist-credentials: false
+      - name: Install XcodeGen
+        run: |
+          curl -sSfL -o "$RUNNER_TEMP/xcodegen.zip" "https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip"
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP/xcodegen"
+          echo "XCODEGEN=$RUNNER_TEMP/xcodegen/xcodegen/bin/xcodegen" >> "$GITHUB_ENV"
+      - name: Build
+        run: scripts/ui-tests.sh "$DEVICE" build
       - uses: actions/upload-artifact@v7
         with:
-          name: products-iphone
+          name: products-${{ env.DEVICE }}
           path: build-ui/products.tar
           if-no-files-found: error
           retention-days: 1
@@ -90,23 +99,7 @@ jobs:
     timeout-minutes: 60
     env:
       DEVICE: mac
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - name: Install XcodeGen
-        run: |
-          curl -sSfL -o "$RUNNER_TEMP/xcodegen.zip" "https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip"
-          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP/xcodegen"
-          echo "XCODEGEN=$RUNNER_TEMP/xcodegen/xcodegen/bin/xcodegen" >> "$GITHUB_ENV"
-      - name: Build
-        run: scripts/ui-tests.sh "$DEVICE" build
-      - uses: actions/upload-artifact@v7
-        with:
-          name: products-${{ env.DEVICE }}
-          path: build-ui/products.tar
-          if-no-files-found: error
-          retention-days: 1
+    steps: *build
 
   mac:
     name: mac ${{ matrix.part }}

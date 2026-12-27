@@ -7,7 +7,7 @@ import Foundation
 // Probe key <file> [passphrase]                 prints the public key line of a private key
 // Probe connect <port> <key file> <jump port or 0> <keep-alive seconds or 0>
 //   Then one command per line on stdin: "start Local 127.0.0.1 8080 127.0.0.1 80" (address "-" = empty), "stop <n>",
-//   "reopen <n>", "exec <command>", "hostkey <port>" (through this
+//   "reopen <n>", "exec <command>", "get <remote> <local>", "put <local> <remote>", "names <folder>", "hostkey <port>" (through this
 //   connection), "quit". Every command is answered with one line. "closed" is printed when the connection ends.
 setvbuf(stdout, nil, _IOLBF, 0)
 let args = CommandLine.arguments
@@ -71,6 +71,14 @@ while let line = readLine() {
             print("ok \(running.count - 1)")
         case "stop": await running[Int(w[1])!]?.stop(); print("ok")
         case "reopen": try await running[Int(w[1])!]?.reopen(); print("ok")
+        case "get", "put", "names":
+            let sftp = try await client.openSFTP()
+            do {
+                if w[0] == "get" { try await SFTPTransfer.download(sftp, w[1], to: URL(fileURLWithPath: w[2])); print("ok") }
+                else if w[0] == "put" { try await SFTPTransfer.upload(sftp, URL(fileURLWithPath: w[1]), to: w[2], isNew: true); print("ok") }
+                else { print("ok \(try await sftp.listDirectory(atPath: w[1]).flatMap(\.components).map(\.filename).filter(SFTPTransfer.isPlain).sorted().joined(separator: ","))") }
+            } catch { print("error \(SFTPTransfer.reason(error))") }
+            try? await sftp.close()
         case "hostkey": print("ok \(try await HostKeyProbe.fetch(host: "127.0.0.1", port: Int(w[1])!, through: client).1)")
         case "exec": // The test server's debug lines arrive as error output, so only the last line counts.
             let out = String(buffer: try await client.executeCommand(w.dropFirst().joined(separator: " "), mergeStreams: true))

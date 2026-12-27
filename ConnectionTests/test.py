@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests connecting, Port Forwarding, keys, Keep Alive and Charset against a real OpenSSH server, on a Mac or Linux (about a minute).
+"""Tests connecting, Port Forwarding, SFTP, keys, Keep Alive and Charset against a real OpenSSH server, on a Mac or Linux (about a minute).
 
     python3 ConnectionTests/test.py [path of a built Probe]
 
@@ -316,6 +316,21 @@ def test_keys():
         if passphrase: check(f"Key: {name}, wrong", read(f, "nope").startswith("error This key can't be read. Check the passphrase"))
 
 
+def test_files():
+    server = Sshd("Subsystem sftp internal-sftp\n"); p = Probe(server); there = f"{work}/there"; os.mkdir(there)
+    for size in (0, 1, 31_999, 32_000, 32_001, 32_000 * 16, len(BIG)):
+        open(f"{there}/a{size}", "wb").write(BIG[:size])
+        r = p.do(f"get {there}/a{size} {work}/got{size}", 60); check(f"Files: download {size} bytes", r == "ok" and open(f"{work}/got{size}", "rb").read() == BIG[:size], r)
+        r = p.do(f"put {work}/got{size} {there}/b{size}", 60); check(f"Files: upload {size} bytes", r == "ok" and open(f"{there}/b{size}", "rb").read() == BIG[:size], r)
+    r = p.do(f"get {there}/none {work}/none"); check("Files: a missing file", r == "error It does not exist on the server." and not os.path.exists(f"{work}/none"), r)
+    r = p.do(f"get {there} {work}/folder"); check("Files: a folder can't be downloaded", r.startswith("error") and not os.path.exists(f"{work}/folder"), r)
+    r = p.do(f"put {work}/key {work}/no/such/folder"); check("Files: upload to a missing folder", r.startswith("error"), r)
+    r = p.do(f"names {there}"); check("Files: lists a folder", "a0,a1," in r, r)
+    p.quit(); server.stop()
+    odd = Sshd(f"Subsystem sftp {sys.executable} {HERE}/odd_sftp.py\n"); p = Probe(odd)
+    r = p.do("names /"); check("Files: names that point to other folders are left out", r == "ok plain.txt,\u00e9 \u65e5.txt", r); p.quit(); odd.stop()
+
+
 def test_host_key_through_jump():
     jump, target = Sshd(), Sshd(); p = Probe(jump)
     want = subprocess.run(["ssh-keygen", "-lf", f"{work}/host{target.port}.pub"], capture_output=True, text=True).stdout.split()[1]
@@ -338,7 +353,7 @@ def sshd(): servers.append(Sshd()); return servers[-1]
 jobs = [lambda: test_local(sshd()), lambda: test_local(sshd(), sshd()), lambda: test_remote(sshd()), lambda: test_dynamic(sshd()),
         lambda: test_keep_alive(sshd()), lambda: test_keep_alive(sshd(), sshd()),
         lambda: test_keep_alive_off(sshd()), test_charset, test_handshake_sizes,
-        test_addresses, test_keys, test_host_key_through_jump]
+        test_addresses, test_keys, test_files, test_host_key_through_jump]
 def guarded(job):
     try: job()
     except Exception as e: import traceback; traceback.print_exc(); failures.append(repr(e))

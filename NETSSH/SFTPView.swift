@@ -5,76 +5,90 @@ import UniformTypeIdentifiers
 
 struct SFTPItem: Identifiable, Hashable {
     var id: String { name }
-    let name: String; let isDir: Bool; let size: UInt64?; let modified: Date?
+    let name: String; let isDir: Bool; var isLink = false; let size: UInt64?; let modified: Date?
 }
 
 @MainActor final class SFTPModel: ObservableObject {
     @Published var path = "."
     @Published var items: [SFTPItem] = []
-    @Published var busy = false { didSet { if closing && !busy { close() } } }
+    @Published private(set) var busy = false
+    /// How many things are running. Several can overlap, and the last one to end decides.
+    private var running = 0
+    private func starts() { running += 1; busy = true }
+    private func ends() { running -= 1; if running == 0 { busy = false; if closing { close() } } }
     @Published var error: String?
     @Published var shareURL: URL?
     private var sftp: SFTPClient?
     private var closing = false
     let client: SSHClient
     init(client: SSHClient) { self.client = client }
+    /// Files fetched earlier have been shared by now. Without this they would stay on the device.
+    static func removeOldDownloads() { try? FileManager.default.removeItem(at: downloads) }
 
     func join(_ name: String) -> String { path == "/" ? "/" + name : path + "/" + name }
 
     func load(_ newPath: String? = nil) async {
-        busy = true; defer { busy = false }
+        starts(); defer { ends() }
         do {
             if sftp == nil { sftp = try await client.openSFTP() }
             guard let sftp else { return }
             let target = try await sftp.getRealPath(atPath: newPath ?? path)
             let names = try await sftp.listDirectory(atPath: target)
             var out: [SFTPItem] = []
-            for n in names { for c in n.components where c.filename != "." && c.filename != ".." {
+            for n in names { for c in n.components where SFTPTransfer.isPlain(c.filename) {
                 let perms = c.attributes.permissions ?? 0
                 let isDir = (perms & 0o170000) == 0o040000 || c.longname.hasPrefix("d")
-                out.append(SFTPItem(name: c.filename, isDir: isDir, size: c.attributes.size, modified: c.attributes.accessModificationTime?.modificationTime))
+                out.append(SFTPItem(name: c.filename, isDir: isDir, isLink: (perms & 0o170000) == 0o120000, size: c.attributes.size, modified: c.attributes.accessModificationTime?.modificationTime))
             } }
-            items = out.sorted { ($0.isDir ? 0 : 1, $0.name.lowercased()) < ($1.isDir ? 0 : 1, $1.name.lowercased()) }
+            let found = out
+            items = await Task.detached { found.map { ($0, $0.name.lowercased()) }.sorted { ($0.0.isDir ? 0 : 1, $0.1) < ($1.0.isDir ? 0 : 1, $1.1) }.map(\.0) }.value
             path = target; error = nil
-        } catch { self.error = "\(error)" }
+        } catch { self.error = "Could not open the folder. \(SFTPTransfer.reason(error))" }
     }
 
     func up() async { await load(path == "/" ? "/" : (path as NSString).deletingLastPathComponent.isEmpty ? "/" : (path as NSString).deletingLastPathComponent) }
 
+    /// Opens a folder, or a link to one. Fetches anything else.
+    func open(_ item: SFTPItem) async {
+        if item.isDir { await load(join(item.name)); return }
+        if item.isLink {
+            starts(); defer { ends() }
+            if let mode = try? await sftp?.getAttributes(at: join(item.name)).permissions, mode & 0o170000 == 0o040000 { await load(join(item.name)); return }
+        }
+        await download(item)
+    }
+
+    /// Each download gets its own folder, so the file keeps its name.
+    private static let downloads = FileManager.default.temporaryDirectory.appendingPathComponent("sftp")
+
     func download(_ item: SFTPItem) async {
-        busy = true; defer { busy = false }
+        starts(); defer { ends() }
         do {
-            guard let sftp else { return }
-            let buf = try await sftp.withFile(filePath: join(item.name), flags: .read) { try await $0.readAll() }
-            let url = FileManager.default.temporaryDirectory.appendingPathComponent(item.name)
-            try Data(buffer: buf).write(to: url)
+            guard let sftp, SFTPTransfer.isPlain(item.name) else { return }
+            let dir = Self.downloads.appendingPathComponent(UUID().uuidString)
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let url = dir.appendingPathComponent(item.name)
+            try await SFTPTransfer.download(sftp, join(item.name), to: url)
             shareURL = url
-        } catch { self.error = "Download failed: \(error)" }
+        } catch { self.error = "Could not download \(item.name). \(SFTPTransfer.reason(error))" }
     }
 
     func upload(_ url: URL) async {
-        busy = true; defer { busy = false }
+        starts(); defer { ends() }
+        let name = url.lastPathComponent
         do {
             guard let sftp else { return }
             let ok = url.startAccessingSecurityScopedResource(); defer { if ok { url.stopAccessingSecurityScopedResource() } }
-            let data = try Data(contentsOf: url)
-            try await sftp.withFile(filePath: join(url.lastPathComponent), flags: [.write, .create, .truncate]) { f in
-                var off: UInt64 = 0; let chunk = 32_000
-                while off < UInt64(data.count) {
-                    let end = min(data.count, Int(off) + chunk)
-                    try await f.write(ByteBuffer(bytes: data[Int(off)..<end]), at: off)
-                    off = UInt64(end)
-                }
-            }
+            try await SFTPTransfer.upload(sftp, url, to: join(name), isNew: !items.contains { $0.name == name })
             await load()
-        } catch { self.error = "Upload failed: \(error)" }
+        } catch { self.error = "Could not upload \(name). \(SFTPTransfer.reason(error))" }
     }
 
-    func mkdir(_ name: String) async { do { try await sftp?.createDirectory(atPath: join(name)); await load() } catch { self.error = "\(error)" } }
-    func rename(_ item: SFTPItem, to new: String) async { do { try await sftp?.rename(at: join(item.name), to: join(new)); await load() } catch { self.error = "\(error)" } }
+    func mkdir(_ name: String) async { do { guard SFTPTransfer.isPlain(name) else { self.error = "\"\(name)\" is not a valid name."; return }; try await sftp?.createDirectory(atPath: join(name)); await load() } catch { self.error = "Could not create the folder. \(SFTPTransfer.reason(error))" } }
+    func rename(_ item: SFTPItem, to new: String) async { do { guard SFTPTransfer.isPlain(new) else { self.error = "\"\(new)\" is not a valid name."; return }; try await sftp?.rename(at: join(item.name), to: join(new)); await load() } catch { self.error = "Could not rename \(item.name). \(SFTPTransfer.reason(error))" } }
     func delete(_ item: SFTPItem, at file: String) async {
         do { if item.isDir { try await sftp?.rmdir(at: file) } else { try await sftp?.remove(at: file) }; await load() }
-        catch { self.error = "Delete failed: \(error)" }
+        catch { self.error = "Could not delete \(item.name). " + (item.isDir ? "Only empty folders can be deleted. " : "") + SFTPTransfer.reason(error) }
     }
     func close() { Task { try? await sftp?.close() } }
     /// Lets an upload or download that is still running finish first.
@@ -90,6 +104,7 @@ struct SFTPView: View {
     @State var renaming: SFTPItem?
     @State var renameTo = ""
     @State var deleting: PendingDelete?
+    @State var replacing: URL?
     let server: String
 
     init(client: SSHClient, server: String) { _m = StateObject(wrappedValue: SFTPModel(client: client)); self.server = server }
@@ -102,7 +117,7 @@ struct SFTPView: View {
                 }
                 ForEach(m.items) { it in
                     Button {
-                        Task { if it.isDir { await m.load(m.join(it.name)) } else { await m.download(it) } }
+                        Task { await m.open(it) }
                     } label: {
                         HStack {
                             Image(systemName: it.isDir ? "folder.fill" : "doc").foregroundStyle(it.isDir ? NetTheme.accent : .secondary).frame(width: 26)
@@ -136,7 +151,8 @@ struct SFTPView: View {
                     .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal).padding(.bottom, 4)
             }
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Done") { m.close(); dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button("Done") { m.closeWhenIdle(); dismiss() }   // an upload that is still running finishes first
+                 }
                 ToolbarItem(placement: .primaryAction) {
                     Menu {
                         Button("Upload file", systemImage: "square.and.arrow.up") { DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { importing = true } }
@@ -146,8 +162,13 @@ struct SFTPView: View {
                 }
             }
             .fileImporter(isPresented: $importing, allowedContentTypes: [.item]) { r in
-                if case .success(let url) = r { Task { await m.upload(url) } }
+                guard case .success(let url) = r else { return }
+                if m.items.contains(where: { $0.name == url.lastPathComponent }) { replacing = url } else { Task { await m.upload(url) } }
             }
+            .alert("Replace “\(replacing?.lastPathComponent ?? "")”?", isPresented: Binding(get: { replacing != nil }, set: { if !$0 { replacing = nil } }), presenting: replacing) { url in
+                Button("Cancel", role: .cancel) {}
+                Button("Replace", role: .destructive) { Task { await m.upload(url) } }
+            } message: { _ in Text("There is already a file with this name in this folder on \(server). This can't be undone.") }
             .alert("New folder", isPresented: $newFolder) {
                 TextField("Name", text: $folderName)
                 Button("Create") { Task { await m.mkdir(folderName) } }
@@ -161,7 +182,7 @@ struct SFTPView: View {
             .alert("SFTP", isPresented: Binding(get: { m.error != nil }, set: { if !$0 { m.error = nil } })) { Button("OK") {} } message: { Text(m.error ?? "") }
             .deleteQuestion($deleting)
             .sheet(item: Binding(get: { m.shareURL.map { ShareItem(url: $0) } }, set: { _ in m.shareURL = nil })) { s in ShareSheet(url: s.url) }
-            .task { await m.load() }
+            .task { SFTPModel.removeOldDownloads(); await m.load() }
         }
         .onDisappear { m.closeWhenIdle() }     // swiped down, or closed by the session lock (closing twice is harmless)
         .interactiveDismissDisabled(m.busy)    // but a swipe can't cut off an upload halfway

@@ -10,6 +10,7 @@
 		2528E0146A842B3C31022DAF /* Views.swift in Sources */ = {isa = PBXBuildFile; fileRef = F420FFD448F73F37273821E4 /* Views.swift */; };
 		27E600E5DD40BA79D899300B /* KeepAlive.swift in Sources */ = {isa = PBXBuildFile; fileRef = E441DEF5958B2633D2949EDD /* KeepAlive.swift */; };
 		AC27FA6E742C90B76CE3F566 /* HostKeyProbe.swift in Sources */ = {isa = PBXBuildFile; fileRef = 214998CF4876E43BB66C671B /* HostKeyProbe.swift */; };
+		571C7375AAE77265C8C4F2AE /* SFTPTransfer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6714613A80E1DB68622750DC /* SFTPTransfer.swift */; };
 		6C5C57AE363B9012DDC60F52 /* KeyTools.swift in Sources */ = {isa = PBXBuildFile; fileRef = 141C72C19749F6575BC28B90 /* KeyTools.swift */; };
 		FDCE72A5A3A8372541DFF0E1 /* HostAddress.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9BC75015ECD84BC490F76CCB /* HostAddress.swift */; };
 		2839443C8F42640BC70E1C11 /* SyncSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = B89D2E04D57B9D62CA81FD81 /* SyncSettings.swift */; };
@@ -92,6 +93,7 @@
 		DB0E714D8EEC9BA78E60FA46 /* VaultCompatibilityTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaultCompatibilityTests.swift; sourceTree = "<group>"; };
 		E441DEF5958B2633D2949EDD /* KeepAlive.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeepAlive.swift; sourceTree = "<group>"; };
 		214998CF4876E43BB66C671B /* HostKeyProbe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostKeyProbe.swift; sourceTree = "<group>"; };
+		6714613A80E1DB68622750DC /* SFTPTransfer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SFTPTransfer.swift; sourceTree = "<group>"; };
 		141C72C19749F6575BC28B90 /* KeyTools.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyTools.swift; sourceTree = "<group>"; };
 		9BC75015ECD84BC490F76CCB /* HostAddress.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostAddress.swift; sourceTree = "<group>"; };
 		E6FAA52BD877551F697E2B08 /* swift-nio-ssh */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "swift-nio-ssh"; path = "Packages/swift-nio-ssh"; sourceTree = SOURCE_ROOT; };
@@ -161,6 +163,7 @@
 				8DB67519FE3A6F9DBC0296CF /* InstallKey.swift */,
 				E441DEF5958B2633D2949EDD /* KeepAlive.swift */,
 				214998CF4876E43BB66C671B /* HostKeyProbe.swift */,
+				6714613A80E1DB68622750DC /* SFTPTransfer.swift */,
 				141C72C19749F6575BC28B90 /* KeyTools.swift */,
 				9BC75015ECD84BC490F76CCB /* HostAddress.swift */,
 				BA6E3BBCD54EFCE2481709AA /* LockCurtain.swift */,
@@ -371,6 +374,7 @@
 				56B6D2471C4F2EED22C3EC87 /* InstallKey.swift in Sources */,
 				27E600E5DD40BA79D899300B /* KeepAlive.swift in Sources */,
 				AC27FA6E742C90B76CE3F566 /* HostKeyProbe.swift in Sources */,
+				571C7375AAE77265C8C4F2AE /* SFTPTransfer.swift in Sources */,
 				6C5C57AE363B9012DDC60F52 /* KeyTools.swift in Sources */,
 				FDCE72A5A3A8372541DFF0E1 /* HostAddress.swift in Sources */,
 				294B5CD05C8210C698C7A9D3 /* LockCurtain.swift in Sources */,

@@ -1,0 +1,93 @@
+name: iPhone, iPad and Mac
+
+# Builds the app and runs its tests on GitHub's standard Macs, which are free for public repositories.
+# Started by hand only: Actions > iPhone, iPad and Mac > Run workflow. It skips itself in a private repository, where
+# Mac time is paid. Nothing is signed or uploaded to a store, and no secrets are used.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: apple-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  XCODEGEN_VERSION: "2.49.1"
+  FLAGS: >-
+    -project NETSSH.xcodeproj -scheme NETSSH -clonedSourcePackagesDirPath build-ci/SourcePackages
+    -skipPackagePluginValidation -skipMacroValidation CODE_SIGNING_ALLOWED=NO
+
+jobs:
+  simulator:
+    name: iPhone and iPad tests
+    if: ${{ !github.event.repository.private }}
+    runs-on: xcode-27
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install XcodeGen
+        run: |
+          curl -sSfL -o "$RUNNER_TEMP/xcodegen.zip" "https://github.com/yonaskolb/XcodeGen/releases/download/${XCODEGEN_VERSION}/xcodegen.zip"
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP/xcodegen"
+          echo "XCODEGEN=$RUNNER_TEMP/xcodegen/xcodegen/bin/xcodegen" >> "$GITHUB_ENV"
+      - name: Build and test on an iPhone simulator
+        run: scripts/test.sh --no-mac
+      - name: The same tests on an iPad simulator
+        run: |
+          SIM=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          for runtime, devices in sorted(json.load(sys.stdin)["devices"].items(), reverse=True):
+              for d in devices:
+                  if "SimRuntime.iOS" in runtime and d["name"].startswith("iPad"):
+                      print(d["udid"]); sys.exit()
+          ')
+          [ -n "$SIM" ] || { echo "::error::No iPad simulator on this machine"; exit 1; }
+          xcodebuild test $FLAGS -only-testing:NETSSHTests -destination "id=$SIM" -derivedDataPath build-ci/dd-ios \
+            > build-ci/ipad.log 2>&1 || { tail -60 build-ci/ipad.log; exit 1; }
+          grep -E "Executed [0-9]+ tests?" build-ci/ipad.log | tail -1
+      - name: Keep the logs if it failed
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: simulator-logs
+          path: build-ci/*.log
+          if-no-files-found: ignore
+          retention-days: 14
+
+  release-build:
+    name: ${{ matrix.name }}
+    if: ${{ !github.event.repository.private }}
+    runs-on: xcode-27
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Mac build
+            destination: platform=macOS,variant=Mac Catalyst
+            file: mac
+          - name: iPhone and iPad device build
+            destination: generic/platform=iOS
+            file: device
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build the release version, unsigned
+        env:
+          DESTINATION: ${{ matrix.destination }}
+          LOG: build-ci/${{ matrix.file }}.log
+        run: |
+          mkdir -p build-ci
+          xcodebuild -version
+          xcodebuild build $FLAGS -configuration Release -destination "$DESTINATION" -derivedDataPath build-ci/dd \
+            > "$LOG" 2>&1 || { grep -E "error:" "$LOG" | sort -u | head -40; tail -40 "$LOG"; exit 1; }
+          tail -3 "$LOG"
+      - name: Keep the log if it failed
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.file }}-log
+          path: build-ci/*.log
+          if-no-files-found: ignore
+          retention-days: 14

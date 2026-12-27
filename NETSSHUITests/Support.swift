@@ -161,15 +161,15 @@ class ScreenTestCase: XCTestCase {
     func field(_ name: String, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
         let p = NSPredicate(format: "placeholderValue == %@ OR label == %@", name, name)
         for _ in 0..<5 {
-            let keyboard = app.keyboards.firstMatch.exists ? app.keyboards.firstMatch.frame.minY : .infinity
+            let keyboard = app.keyboards.firstMatch.exists, end = isMac ? .infinity : bottom
             var hidden = false
             for q in [app.textFields.matching(p), app.secureTextFields.matching(p)] {
                 for e in q.allElementsBoundByIndex where e.exists {
-                    if e.isHittable, e.frame.midY < keyboard - 50 { return e }
+                    if e.isHittable, e.frame.maxY < end { return e }
                     hidden = true
                 }
             }
-            if keyboard == .infinity, !hidden { break }
+            if !keyboard, !hidden { break }
             swipeUpInForm()
         }
         return find(app.descendants(matching: .any).matching(p), name, file: file, line: line)
@@ -182,7 +182,7 @@ class ScreenTestCase: XCTestCase {
     /// behind those buttons counts as "hittable", but a tap there presses the button.
     private var bottom: CGFloat {
         var y = app.frame.maxY - 40
-        if app.keyboards.firstMatch.exists { y = min(y, app.keyboards.firstMatch.frame.minY) }
+        if app.keyboards.firstMatch.exists { y = min(y, app.keyboards.firstMatch.frame.minY - 50) }   // the Done button floats above it
         for b in ["Save and Connect", "Save"].map({ app.buttons[$0].firstMatch }) where b.exists && b.frame.minY > app.frame.height * 0.3 { y = min(y, b.frame.minY) }
         return y
     }
@@ -202,7 +202,7 @@ class ScreenTestCase: XCTestCase {
     func swipeUpInForm() {
         if isMac { app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.55)).scroll(byDeltaX: 0, deltaY: -250); return }
         let x = split ? 0.97 : 0.02
-        let (from, to) = app.keyboards.firstMatch.exists ? (0.5, 0.3) : (0.7, 0.35)   // not on the keyboard
+        let from = min(0.7, bottom / app.frame.height - 0.06), to = max(0.17, from - (app.keyboards.firstMatch.exists ? 0.2 : 0.35))   // not on the keyboard or the buttons above it
         app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: from)).press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: to)))
     }
     func flip(_ name: String, file: StaticString = #filePath, line: UInt = #line) {

@@ -1659,11 +1659,15 @@ struct LockView: View {
 
 
 enum Biometry {
-    /// "Face ID", "Touch ID" or "Optic ID" for this device; "Touch ID or Password" on a Mac without Touch ID.
-    static var name: String {
+    /// Asked once: a device's sensor doesn't change, and every question to iOS holds up the screen that is being drawn.
+    static let type: LABiometryType = {
         let ctx = LAContext()
         _ = ctx.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
-        switch ctx.biometryType {
+        return ctx.biometryType
+    }()
+    /// "Face ID", "Touch ID" or "Optic ID" for this device; "Touch ID or Password" on a Mac without Touch ID.
+    static var name: String {
+        switch type {
         case .faceID: return "Face ID"
         case .touchID: return "Touch ID"
         case .opticID: return "Optic ID"

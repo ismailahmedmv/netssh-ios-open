@@ -131,11 +131,14 @@ struct SessionLockView: View {
 /// Settings › Security & Privacy › Open sessions.
 struct SessionLockSettings: View {
     @EnvironmentObject var v: Vault
+    @Environment(\.scenePhase) var phase
+    /// Asked when the page opens and when the user comes back from iOS Settings, not each time the page is drawn.
+    @State var available = SessionLockPolicy.available
 
     var body: some View {
         Section {
             Toggle("Ask before opening a session", isOn: Binding(get: { v.settings.sessionLock == true }, set: { v.settings.sessionLock = $0 }))
-                .disabled(!SessionLockPolicy.available && v.settings.sessionLock != true)
+                .disabled(!available && v.settings.sessionLock != true)
             if v.settings.sessionLock == true {
                 if !Platform.isMac {
                     Picker("Ask with", selection: Binding(get: { v.settings.sessionLockBiometricOnly == true }, set: { v.settings.sessionLockBiometricOnly = $0 })) {
@@ -153,19 +156,18 @@ struct SessionLockSettings: View {
         } header: {
             Text("Open sessions")
         } footer: {
-            Text(SessionLockPolicy.available
+            Text(available
                  ? "When you open a session that is already connected, NET SSH asks for \(Biometry.name) first\(Platform.isMac || v.settings.sessionLockBiometricOnly == true ? "" : ". If \(Biometry.name) fails, your passcode works"). The session stays connected while it is locked."
                  : "Set a passcode on this device to use this.")
         }
+        .onChange(of: phase) { _, p in if p == .active { available = SessionLockPolicy.available } }
     }
 }
 
 extension Biometry {
     /// SF Symbol for this device's unlock method.
     static var symbol: String {
-        let ctx = LAContext()
-        _ = ctx.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
-        switch ctx.biometryType {
+        switch type {
         case .faceID: return "faceid"
         case .touchID: return "touchid"
         case .opticID: return "opticid"

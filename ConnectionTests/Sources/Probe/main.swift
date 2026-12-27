@@ -5,10 +5,12 @@ import Foundation
 // Probe charset <name> encode|decode            translates stdin to stdout
 // Probe address                                 reads one address per line from stdin and prints "user|host|port" or "none"
 // Probe key <file> [passphrase]                 prints the public key line of a private key
+// Probe signin                                 see SignInTest.swift
+// Probe duration <seconds>                      prints the time as a user reads it
 // Probe connect <port> <key file> <jump port or 0> <keep-alive seconds or 0>
 //   Then one command per line on stdin: "start Local 127.0.0.1 8080 127.0.0.1 80" (address "-" = empty), "stop <n>",
 //   "reopen <n>", "exec <command>", "get <remote> <local>", "put <local> <remote>", "names <folder>", "hostkey <port>" (through this
-//   connection), "quit". Every command is answered with one line. "closed" is printed when the connection ends.
+//   connection), "answers <seconds>", "end <line>" (see EndTest.swift), "quit". Every command is answered with one line. "closed" is printed when the connection ends.
 setvbuf(stdout, nil, _IOLBF, 0)
 let args = CommandLine.arguments
 
@@ -32,6 +34,9 @@ if args[1] == "key" {
     exit(0)
 }
 
+if args[1] == "duration" { print(SessionEnd.duration(Double(args[2])!)); exit(0) }
+if args[1] == "signin" { await signInTest(); exit(0) }
+
 func auth() throws -> SSHAuthenticationMethod {
     .ed25519(username: NSUserName(), privateKey: try .init(sshEd25519: try String(contentsOfFile: args[3], encoding: .utf8)))
 }
@@ -49,7 +54,7 @@ if jumpPort > 0 {
 client.onDisconnect { print("closed") }
 print("connected")
 let keepAlive = Task.detached { [jump] in   // detached, because readLine() below blocks the main thread
-    do { try await KeepAlive.run(client) { .seconds(seconds) } } catch { if !Task.isCancelled { print("keep-alive failed: \(error)") }; return }
+    do { try await KeepAlive.on(client).run { .seconds(seconds) } } catch { if !Task.isCancelled { print("keep-alive failed: \(error)") }; return }
     // As TerminalSession does.
     Task { try? await client.close() }
     if let jump { try? await Task.sleep(for: .seconds(1)); try? await jump.close() }
@@ -79,6 +84,18 @@ while let line = readLine() {
                 else { print("ok \(try await sftp.listDirectory(atPath: w[1]).flatMap(\.components).map(\.filename).filter(SFTPTransfer.isPlain).sorted().joined(separator: ","))") }
             } catch { print("error \(SFTPTransfer.reason(error))") }
             try? await sftp.close()
+        case "answers":
+            let k = try await KeepAlive.on(client)
+            let first = await k.answers(within: .seconds(1))   // not asked yet, so it can't say no
+            let asking = Task { try await k.run { .seconds(60) } }
+            try await Task.sleep(for: .milliseconds(500))
+            if w[2] == "wait" { print("asked"); _ = readLine() }
+            let began = Date(), yes = await k.answers(within: .seconds(Int64(w[1])!))
+            asking.cancel()
+            print("ok \(first) \(yes) \(Int(Date().timeIntervalSince(began).rounded()))")
+        case "end":
+            await endTest(client, keepAlive: seconds, type: w.dropFirst().joined(separator: " "))
+            exit(0)
         case "hostkey": print("ok \(try await HostKeyProbe.fetch(host: "127.0.0.1", port: Int(w[1])!, through: client).1)")
         case "exec": // The test server's debug lines arrive as error output, so only the last line counts.
             let out = String(buffer: try await client.executeCommand(w.dropFirst().joined(separator: " "), mergeStreams: true))

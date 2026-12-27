@@ -7,12 +7,10 @@ final class WalkTests: ScreenTestCase {
         try start(TestVault())
         open("Hosts")
         button("New Host").tap()
-        XCTAssertFalse(app.navigationBars.buttons["checkmark"].isEnabled && app.navigationBars.buttons["checkmark"].exists, "An empty host can be saved")
-        type("Test box", into: "Label"); type("box.example.com", into: "IP or Hostname")
-        type("one, two", into: "Tags (comma separated)")
-        app.swipeUp()
-        type("sam", into: "Username"); type("made-up-pass", into: "Password")
-        check().tap(); noSavedPassword()
+        XCTAssertFalse(button("Save and Connect").isEnabled || button("Save only").isEnabled, "An empty host can be saved")
+        type("box.example.com", into: "Address"); type("sam", into: "Username"); type("made-up-pass", into: "Password (optional)"); keep("New Host")
+        moreOptions(); type("Test box", into: "Name"); type("one, two", into: "Tags"); keep("New Host more options")
+        button("Save only").tap(); noSavedPassword()
         eventually("The host is saved") { try savedList("hosts").count == 1 }
         let h = try savedList("hosts")[0]
         XCTAssertEqual(h["hostname"] as? String, "box.example.com"); XCTAssertEqual(h["username"] as? String, "sam")
@@ -22,8 +20,8 @@ final class WalkTests: ScreenTestCase {
         menu("Test box", "Edit")
         let port = scroll(to: { field("Port") }, "Port"); port.tap()
         port.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 5) + "70000")
-        check().tap()
-        XCTAssertTrue(app.alerts["Invalid host"].waitForExistence(timeout: 5), "Port 70000 was accepted"); button("OK").tap()
+        button("Save").tap()
+        XCTAssertTrue(app.alerts["Check this host"].waitForExistence(timeout: 5), "Port 70000 was accepted"); button("OK").tap()
         close().tap()
 
         menu("Test box", "Duplicate")
@@ -34,9 +32,16 @@ final class WalkTests: ScreenTestCase {
         // A group: add, use, delete. Its host stays.
         plus().tap(); button("New Group").tap(); app.alerts.textFields.firstMatch.tap(); app.alerts.textFields.firstMatch.typeText("Lab"); button("Save").tap()
         eventually("The group is saved") { try savedList("groups").count == 1 }
-        menu("Test box", "Edit"); pick("Lab", in: "Parent Group"); check().tap()
+        menu("Test box", "Edit"); pick("Lab", in: "Group"); button("Save").tap()
         eventually("The host is in the group") { try savedList("hosts")[0]["groupID"] != nil }
-        row("Lab").swipeLeft(); button("Delete").tap(); app.alerts.buttons["Delete"].tap()
+        XCTAssertTrue(has("1 host"), "The group doesn't say how many hosts it has")
+        openGroup("Lab"); XCTAssertTrue(has("Test box"), "The host isn't in its group"); keep("Group")
+        // A new host made here goes into the group, and the three-dot button shows the same menu as a long press.
+        plus().tap(); type("two.example.com", into: "Address"); button("Save only").tap(); noSavedPassword()
+        eventually("The second host is in the group too") { try savedList("hosts").allSatisfy { $0["groupID"] != nil } && savedList("hosts").count == 2 }
+        button("More for two.example.com").tap(); keep("Host menu"); button("Delete").tap(); app.alerts.buttons["Delete"].tap()
+        eventually("The second host is deleted") { try savedList("hosts").count == 1 }
+        open("Hosts"); row("Lab").swipeLeft(); button("Delete").tap(); app.alerts.buttons["Delete"].tap()
         eventually("The group is deleted and its host stays") { try savedList("groups").isEmpty && savedList("hosts").count == 1 && savedList("hosts")[0]["groupID"] == nil }
 
         // Search and sort.
@@ -114,7 +119,7 @@ final class WalkTests: ScreenTestCase {
         pin.tap(); pin.typeText("1111"); XCTAssertTrue(has("Wrong PIN. 4 attempts left.")); keep("Wrong PIN")
         pin.tap(); pin.typeText("2468")
         eventually("The right PIN opens the app") { !app.staticTexts["NET SSH is locked"].exists }
-        open("Hosts"); XCTAssertTrue(has("Web Server"))
+        openGroup("Production"); XCTAssertTrue(has("Web Server"))
     }
 
     /// Everything the app saved in 1.0 is still there after the update.
@@ -123,12 +128,13 @@ final class WalkTests: ScreenTestCase {
         try start(TestVault())   // makes the folder
         app.terminate(); try Data(old.utf8).write(to: vaultFile)
         try start()
-        open("Hosts"); XCTAssertTrue(has("Cloud Server") && has("pi.local") && has("Servers"), "A host or group is missing"); keep("After the update - Hosts")
+        open("Hosts"); XCTAssertTrue(has("pi.local") && has("Servers"), "A host or group is missing"); keep("After the update - Hosts")
+        openGroup("Servers"); XCTAssertTrue(has("Cloud Server"), "The host isn't in its group")
         open("Keychain"); XCTAssertTrue(has("laptop") && has("Deploy"))
         open("Snippets"); XCTAssertTrue(has("Restart"))
         open("Port Forwarding"); XCTAssertTrue(has("DB"))
         open("Known Hosts"); XCTAssertTrue(has("203.0.113.10:22"))
-        open("Hosts"); menu("Cloud Server", "Duplicate")   // makes the new version write the file
+        openGroup("Servers"); menu("Cloud Server", "Duplicate")   // makes the new version write the file
         eventually("The copy is saved") { try savedList("hosts").count == 3 }
         let before = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(old.utf8)) as? [String: Any]), after = try saved()
         for list in ["hosts", "groups", "keys", "identities", "snippets", "forwards", "knownHosts", "logs"] {

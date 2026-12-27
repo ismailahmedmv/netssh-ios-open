@@ -8,6 +8,10 @@
 
 /* Begin PBXBuildFile section */
 		2528E0146A842B3C31022DAF /* Views.swift in Sources */ = {isa = PBXBuildFile; fileRef = F420FFD448F73F37273821E4 /* Views.swift */; };
+		9A552026083BACFDA3652754 /* ConnectQuestions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3B9DA3831F6A7A97BA9FE86C /* ConnectQuestions.swift */; };
+		A6D2E9C5AE648270500A1E78 /* SessionEnd.swift in Sources */ = {isa = PBXBuildFile; fileRef = 072CF34B96534EEC4E974D7B /* SessionEnd.swift */; };
+		DE6B83718D31F5E687964A61 /* SignIn.swift in Sources */ = {isa = PBXBuildFile; fileRef = B9EA8933A908B67CDCE227D2 /* SignIn.swift */; };
+		301096B15FA4DC2F9F8F0C67 /* HostImport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 31AA399425E6CCED9D7D76E2 /* HostImport.swift */; };
 		27E600E5DD40BA79D899300B /* KeepAlive.swift in Sources */ = {isa = PBXBuildFile; fileRef = E441DEF5958B2633D2949EDD /* KeepAlive.swift */; };
 		AC27FA6E742C90B76CE3F566 /* HostKeyProbe.swift in Sources */ = {isa = PBXBuildFile; fileRef = 214998CF4876E43BB66C671B /* HostKeyProbe.swift */; };
 		571C7375AAE77265C8C4F2AE /* SFTPTransfer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6714613A80E1DB68622750DC /* SFTPTransfer.swift */; };
@@ -32,6 +36,7 @@
 		9492C8AF9BAFFF8463B0638A /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 7F9266B3930E5107AA09E5EA /* Assets.xcassets */; };
 		9AFE143C006447A621425980 /* NIOCore in Frameworks */ = {isa = PBXBuildFile; productRef = 3E918B2A9176F6DFF095DC4D /* NIOCore */; };
 		9FAA5ED0848944CC11D6ABEB /* CrashReportingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 48270686BB0F72D59BD9530B /* CrashReportingTests.swift */; };
+		15FCBBAB30996AEDA7CD0916 /* HostImportTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F285B730C0D143510582917D /* HostImportTests.swift */; };
 		9FC8A7E3F04D5BE429A34CA9 /* VaultCompatibilityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DB0E714D8EEC9BA78E60FA46 /* VaultCompatibilityTests.swift */; };
 		A0CA82CF0F4723D7C1D2240F /* Store.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA68D46EDC2CF4BCBCFE7790 /* Store.swift */; };
 		A1C48A2A823CED7F2151AD3C /* RemoteSwitchesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 95563C131BE45B1F4FAE90FC /* RemoteSwitchesTests.swift */; };
@@ -90,7 +95,12 @@
 		B8D2487E32042605B3EC736F /* SessionLock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionLock.swift; sourceTree = "<group>"; };
 		BA6E3BBCD54EFCE2481709AA /* LockCurtain.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LockCurtain.swift; sourceTree = "<group>"; };
 		C8099A16D4D06975E7F55744 /* HostCharset.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostCharset.swift; sourceTree = "<group>"; };
+		F285B730C0D143510582917D /* HostImportTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostImportTests.swift; sourceTree = "<group>"; };
 		DB0E714D8EEC9BA78E60FA46 /* VaultCompatibilityTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaultCompatibilityTests.swift; sourceTree = "<group>"; };
+		3B9DA3831F6A7A97BA9FE86C /* ConnectQuestions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectQuestions.swift; sourceTree = "<group>"; };
+		072CF34B96534EEC4E974D7B /* SessionEnd.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionEnd.swift; sourceTree = "<group>"; };
+		B9EA8933A908B67CDCE227D2 /* SignIn.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SignIn.swift; sourceTree = "<group>"; };
+		31AA399425E6CCED9D7D76E2 /* HostImport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostImport.swift; sourceTree = "<group>"; };
 		E441DEF5958B2633D2949EDD /* KeepAlive.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeepAlive.swift; sourceTree = "<group>"; };
 		214998CF4876E43BB66C671B /* HostKeyProbe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostKeyProbe.swift; sourceTree = "<group>"; };
 		6714613A80E1DB68622750DC /* SFTPTransfer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SFTPTransfer.swift; sourceTree = "<group>"; };
@@ -147,6 +157,7 @@
 			children = (
 				48270686BB0F72D59BD9530B /* CrashReportingTests.swift */,
 				95563C131BE45B1F4FAE90FC /* RemoteSwitchesTests.swift */,
+				F285B730C0D143510582917D /* HostImportTests.swift */,
 				DB0E714D8EEC9BA78E60FA46 /* VaultCompatibilityTests.swift */,
 			);
 			path = NETSSHTests;
@@ -161,6 +172,10 @@
 				46EC41CF8B835EAA5A6BA812 /* CrashReporting.swift */,
 				C8099A16D4D06975E7F55744 /* HostCharset.swift */,
 				8DB67519FE3A6F9DBC0296CF /* InstallKey.swift */,
+				3B9DA3831F6A7A97BA9FE86C /* ConnectQuestions.swift */,
+				072CF34B96534EEC4E974D7B /* SessionEnd.swift */,
+				B9EA8933A908B67CDCE227D2 /* SignIn.swift */,
+				31AA399425E6CCED9D7D76E2 /* HostImport.swift */,
 				E441DEF5958B2633D2949EDD /* KeepAlive.swift */,
 				214998CF4876E43BB66C671B /* HostKeyProbe.swift */,
 				6714613A80E1DB68622750DC /* SFTPTransfer.swift */,
@@ -359,6 +374,7 @@
 			files = (
 				9FAA5ED0848944CC11D6ABEB /* CrashReportingTests.swift in Sources */,
 				A1C48A2A823CED7F2151AD3C /* RemoteSwitchesTests.swift in Sources */,
+				15FCBBAB30996AEDA7CD0916 /* HostImportTests.swift in Sources */,
 				9FC8A7E3F04D5BE429A34CA9 /* VaultCompatibilityTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -372,6 +388,10 @@
 				5214871A5FD68D3F016B49CB /* CrashReporting.swift in Sources */,
 				7FA1DEA56656F4D1AEB48592 /* HostCharset.swift in Sources */,
 				56B6D2471C4F2EED22C3EC87 /* InstallKey.swift in Sources */,
+				9A552026083BACFDA3652754 /* ConnectQuestions.swift in Sources */,
+				A6D2E9C5AE648270500A1E78 /* SessionEnd.swift in Sources */,
+				DE6B83718D31F5E687964A61 /* SignIn.swift in Sources */,
+				301096B15FA4DC2F9F8F0C67 /* HostImport.swift in Sources */,
 				27E600E5DD40BA79D899300B /* KeepAlive.swift in Sources */,
 				AC27FA6E742C90B76CE3F566 /* HostKeyProbe.swift in Sources */,
 				571C7375AAE77265C8C4F2AE /* SFTPTransfer.swift in Sources */,

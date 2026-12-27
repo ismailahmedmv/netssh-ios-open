@@ -282,6 +282,35 @@ def test_keep_alive_off(server):
     time.sleep(4); check("Keep Alive: off sends nothing", server.log().count("cancel-tcpip-forward") == before and p.do("exec echo hi") == "ok hi"); p.quit()
 
 
+def test_answers(server):
+    """The question on return to the app: is the connection still there?"""
+    p = Probe(server); check("Return: an answering server", p.do("answers 3 now") == "ok true true 0"); p.quit()
+    for name, sig, seconds in (("a silent server", signal.SIGSTOP, "2"), ("a closed connection", signal.SIGKILL, "0")):
+        p = Probe(server); got = p.do("answers 2 wait"); there = server.children(); [os.kill(x, sig) for x in there]
+        time.sleep(0.3); got = [got, p.do("go")]
+        if got[1] == "closed": got[1] = p.line()
+        if sig == signal.SIGSTOP: [os.kill(x, signal.SIGCONT) for x in there]
+        check(f"Return: {name}", got == ["asked", f"ok true false {seconds}"], got); p.quit()
+
+
+def test_ends(server):
+    """What the card says when a session stops."""
+    def end(line, before=None, keep_alive=0):
+        p = Probe(server, keep_alive=keep_alive); p.do(f"end {line}")
+        if before: time.sleep(1); there = server.children(); [os.kill(x, before) for x in there]
+        got = p.line(20)
+        if got == "closed": got = p.line()
+        if before == signal.SIGSTOP: [os.kill(x, signal.SIGCONT) for x in there]
+        p.quit(); return got
+    for name, want, got in (("exit", "Session ended|You were connected for less than a minute.", lambda: end("exit")),
+                            ("exit after a failed command", "Session ended|You were connected for less than a minute.", lambda: end("exit 3")),
+                            ("the connection breaks", "Connection lost|The connection was closed after less than a minute.", lambda: end("sleep 60", signal.SIGKILL)),
+                            ("the server goes silent", "Connection lost|The server stopped answering after less than a minute.", lambda: end("sleep 60", signal.SIGSTOP, 1))):
+        r = got(); check(f"End: {name}", r == want, r)
+    for seconds, want in ((0, "less than a minute"), (59, "less than a minute"), (60, "1 minute"), (14 * 60 + 40, "14 minutes"), (3600, "1 hour"), (7300, "2 hours"), (47 * 3600, "47 hours"), (49 * 3600, "2 days")):
+        r = subprocess.run([PROBE, "duration", str(seconds)], capture_output=True, text=True).stdout.strip(); check(f"End: {seconds} seconds", r == want, r)
+
+
 def test_charset():
     def run(name, way, data): return subprocess.run([PROBE, "charset", name, way], input=data, capture_output=True).stdout
     for name, codec in (("iso-8859-1", "latin-1"), ("windows-1252", "cp1252")):
@@ -331,6 +360,52 @@ def test_files():
     r = p.do("names /"); check("Files: names that point to other folders are left out", r == "ok plain.txt,\u00e9 \u65e5.txt", r); p.quit(); odd.stop()
 
 
+def sign_in(answers, **options):
+    """What SignIn asks and does, line by line (see SignInTest.swift)."""
+    text = "".join(f"{k}={v}\n" for k, v in options.items()) + "".join(f"type={a}\n" for a in answers) + "go\n"
+    return subprocess.run([PROBE, "signin"], input=text, capture_output=True, text=True, timeout=60).stdout.splitlines()
+
+
+def test_sign_in():
+    """Which questions are asked, and when. The password checks need an account on this machine: NETSSH_SSH_USER and NETSSH_SSH_PASS."""
+    keys = Sshd("PasswordAuthentication no\n"); me = subprocess.run(["whoami"], capture_output=True, text=True).stdout.strip()
+    def fp(server): return subprocess.run(["ssh-keygen", "-lf", f"{work}/host{server.port}.pub"], capture_output=True, text=True).stdout.split()[1]
+    trust = f"trust? 127.0.0.1 {fp(keys)}"
+    got = sign_in([], port=keys.port, user=me, key=f"{work}/key")
+    check("Sign in: a new server is asked about once, then the key works", got == ["has login: true", trust, "saved host key", f"in: {me}", "has login: true"], got)
+    got = sign_in([], port=keys.port, user=me, key=f"{work}/key", trust="no")
+    check("Sign in: a server that isn't trusted", got[1:3] == [trust, "failed: Host key was not trusted."], got)
+    got = sign_in(["secret"], port=keys.port, user=me, known="SHA256:other")
+    check("Sign in: a changed host key gives the full warning", f"failed: WARNING: the host key has CHANGED ({fp(keys)})" in got[2] and "password" not in keys.log().lower().replace("passwordauthentication", ""), got)
+    got = sign_in(["secret"], port=keys.port, user=me, known=fp(keys))
+    check("Sign in: a server that takes no passwords", got[1:4] == [f"password? {me}@127.0.0.1", f"password? {me}@127.0.0.1 refused", "cancelled"], got)
+    subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", f"{work}/otherkey"], check=True)
+    got = sign_in([], port=keys.port, user=me, key=f"{work}/otherkey", known=fp(keys))
+    check("Sign in: a refused key", got[1] == "failed: Authentication failed. The server did not accept this SSH key.", got)
+    got = sign_in([], port=free_port(), user=me, known="x", saved="x"); check("Sign in: nothing answers", got[1].startswith("failed: Connection refused"), got)
+    got = sign_in([], port=keys.port, user=me, jumpgone=1); check("Sign in: a deleted jump host is never left out", "has been deleted" in got[1], got)
+    got = sign_in(["cancel"], port=keys.port, user=me, known=fp(keys)); check("Sign in: cancel", got[1:3] == [f"password? {me}@127.0.0.1", "cancelled"], got)
+    got = sign_in(["close"], port=keys.port, user=me, known=fp(keys), remember="yes"); check("Sign in: closed while asking", got[2] == "cancelled" and not any(l.startswith("remember") for l in got), got)
+    user, pw = os.environ.get("NETSSH_SSH_USER"), os.environ.get("NETSSH_SSH_PASS")
+    if not (user and pw): print("SKIP  Sign in: passwords  (set NETSSH_SSH_USER and NETSSH_SSH_PASS)", flush=True); keys.stop(); return
+    server = Sshd("PasswordAuthentication yes\n"); known = fp(server); ask = f"password? {user}@127.0.0.1"
+    got = sign_in([], port=server.port, user=user, saved=pw, known=known); check("Password: saved", got == ["has login: true", f"in: {user}", "has login: true"], got)
+    got = sign_in([pw], port=server.port, user=user, twice="yes")
+    check("Password: none saved asks after the host key, is not remembered, and is not asked twice", got == ["has login: false", f"trust? 127.0.0.1 {known}", "saved host key", ask, f"in: {user}", f"in: {user}", "has login: true"], got)
+    got = sign_in(["wrong", "also wrong", pw], port=server.port, user=user, known=known, remember="yes")
+    check("Password: asks again until it is right, and saves only that one", got == ["has login: false", ask, ask + " refused", ask + " refused", f"remember {pw} for the host", f"in: {user}", "has login: true"], got)
+    got = sign_in([pw], port=server.port, user=user, known=known, saved="old"); check("Password: a refused saved one asks", got[1:3] == [ask + " refused", f"in: {user}"], got)
+    got = sign_in([pw], port=server.port, user=user, known=known, twice="yes", thenuser=me, thenkey=f"{work}/key")
+    check("Password: the saved login is tried before asking again", got[1:4] == [ask, f"in: {user}", f"in: {me}"], got)
+    time.sleep(1); check("Password: refused connections are closed", len(server.children()) == 0, len(server.children()))
+    gate = Sshd("PasswordAuthentication yes\n")
+    got = sign_in([pw, pw], port=server.port, user=user, jump=gate.port, remember="yes")
+    check("Password: through a jump host, for each one", got == ["has login: false", f"trust? 127.0.0.1 {fp(gate)}", "saved host key", ask, f"remember {pw} for the jump host", f"trust? 127.0.0.1 {known}", "saved host key", ask, f"remember {pw} for the host", f"in: {user}", "has login: true"], got)
+    got = sign_in([], port=server.port, user=user, jump=gate.port, jumpknown="SHA256:other", jumpsaved=pw, saved=pw)
+    check("Password: a jump host with a changed key is named", got[1].startswith("failed: Jump host gate: WARNING: the host key has CHANGED"), got)
+    for s in (keys, server, gate): s.stop()
+
+
 def test_host_key_through_jump():
     jump, target = Sshd(), Sshd(); p = Probe(jump)
     want = subprocess.run(["ssh-keygen", "-lf", f"{work}/host{target.port}.pub"], capture_output=True, text=True).stdout.split()[1]
@@ -350,10 +425,10 @@ if os.geteuid() == 0: os.makedirs("/run/sshd", exist_ok=True)
 
 servers = []
 def sshd(): servers.append(Sshd()); return servers[-1]
-jobs = [lambda: test_local(sshd()), lambda: test_local(sshd(), sshd()), lambda: test_remote(sshd()), lambda: test_dynamic(sshd()),
+jobs = [lambda: test_answers(sshd()), lambda: test_ends(sshd()), lambda: test_local(sshd()), lambda: test_local(sshd(), sshd()), lambda: test_remote(sshd()), lambda: test_dynamic(sshd()),
         lambda: test_keep_alive(sshd()), lambda: test_keep_alive(sshd(), sshd()),
         lambda: test_keep_alive_off(sshd()), test_charset, test_handshake_sizes,
-        test_addresses, test_keys, test_files, test_host_key_through_jump]
+        test_addresses, test_keys, test_files, test_host_key_through_jump, test_sign_in]
 def guarded(job):
     try: job()
     except Exception as e: import traceback; traceback.print_exc(); failures.append(repr(e))

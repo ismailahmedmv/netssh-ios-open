@@ -21,7 +21,7 @@ struct SFTPItem: Identifiable, Hashable {
     private var sftp: SFTPClient?
     private var closing = false
     let client: SSHClient
-    init(client: SSHClient) { self.client = client }
+    init(client: SSHClient, closed: @escaping () -> Void) { self.client = client; self.closed = closed }
     /// Files fetched earlier have been shared by now. Without this they would stay on the device.
     static func removeOldDownloads() { try? FileManager.default.removeItem(at: downloads) }
 
@@ -90,7 +90,9 @@ struct SFTPItem: Identifiable, Hashable {
         do { if item.isDir { try await sftp?.rmdir(at: file) } else { try await sftp?.remove(at: file) }; await load() }
         catch { self.error = "Could not delete \(item.name). " + (item.isDir ? "Only empty folders can be deleted. " : "") + SFTPTransfer.reason(error) }
     }
-    func close() { Task { try? await sftp?.close() } }
+    func close() { Task { try? await sftp?.close(); closed() } }
+    /// Called when nothing uses the connection any more. May come twice.
+    private let closed: () -> Void
     /// Lets an upload or download that is still running finish first.
     func closeWhenIdle() { if busy { closing = true } else { close() } }
 }
@@ -107,7 +109,7 @@ struct SFTPView: View {
     @State var replacing: URL?
     let server: String
 
-    init(client: SSHClient, server: String) { _m = StateObject(wrappedValue: SFTPModel(client: client)); self.server = server }
+    init(client: SSHClient, server: String, closed: @escaping () -> Void = {}) { _m = StateObject(wrappedValue: SFTPModel(client: client, closed: closed)); self.server = server }
 
     var body: some View {
         NavigationStack {
@@ -200,4 +202,38 @@ struct ShareSheet: UIViewControllerRepresentable {
     let url: URL
     func makeUIViewController(context: Context) -> UIActivityViewController { UIActivityViewController(activityItems: [url], applicationActivities: nil) }
     func updateUIViewController(_ vc: UIActivityViewController, context: Context) {}
+}
+
+/// Files of a host from the Hosts list, without a terminal.
+struct HostFilesView: View {
+    @Environment(\.dismiss) var dismiss
+    @State private var connection: SideConnection
+    @State private var client: SSHClient?
+    @State private var problem: String?
+    init(host: Host) { _connection = State(wrappedValue: SideConnection(host: host)) }
+    var body: some View {
+        Group {
+            if let client { SFTPView(client: client, server: connection.host.title, closed: connection.end) } else {
+                NavigationStack {
+                    Group {
+                        if let problem {
+                            ContentUnavailableView { Label("Couldn't connect", systemImage: "exclamationmark.triangle") } description: { Text(problem) } actions: {
+                                Button("Try Again") { self.problem = nil }.buttonStyle(.borderedProminent)
+                            }
+                        } else {
+                            ProgressView("Connecting to \(connection.host.title)…").task { await connect() }
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .navigationTitle(connection.host.title).navigationBarTitleDisplayMode(.inline)
+                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+                }
+            }
+        }
+        .connectQuestions(connection.questions) { dismiss() }
+        .onDisappear { if client == nil { connection.end() } }   // otherwise SFTPView ends it, after an upload that is still running
+    }
+    private func connect() async {
+        do { client = try await connection.open() } catch { problem = SSHError.friendly(error) }
+    }
 }

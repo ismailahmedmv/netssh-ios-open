@@ -25,12 +25,12 @@ final class CoreTests: ScreenTestCase {
     private func connect(trust: Bool = true) {
         open("Hosts"); row("Test server").tap()
         if trust {
-            let a = app.alerts["Unknown host"]
-            XCTAssertTrue(a.waitForExistence(timeout: 20), "The app didn't ask about the new server"); keep("Unknown host")
-            a.buttons["Trust & Save"].tap()
+            XCTAssertTrue(asksToTrust(20), "The app didn't ask about the new server"); XCTAssertTrue(has("SHA256:", timeout: 1), "The question doesn't show the fingerprint"); keep("First connection")
+            button("Trust").tap()
         }
         XCTAssertTrue(app.buttons["Close session"].waitForExistence(timeout: 10))
     }
+    private func asksToTrust(_ timeout: TimeInterval) -> Bool { has("First time connecting to this server", timeout: timeout) }
     private func text(_ file: String) -> String? { try? String(contentsOfFile: "\(work)/\(file)", encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines) }
     /// Types a command that writes a file on the server, which proves that typing arrives and the shell answers.
     private func run(_ command: String, writes file: String, _ expected: String, timeout: TimeInterval = 25, line: UInt = #line) {
@@ -54,7 +54,7 @@ final class CoreTests: ScreenTestCase {
         eventually("The snippet ran with its value") { text("snippet") == "banana" }
         // Known now, so it doesn't ask again.
         button("Close session").tap(); open("Hosts"); row("Test server").tap()
-        XCTAssertFalse(app.alerts["Unknown host"].waitForExistence(timeout: 4), "Asked about a server that is known")
+        XCTAssertFalse(asksToTrust(4), "Asked about a server that is known")
         run("echo again", writes: "again", "again")
         XCTAssertEqual(try savedList("knownHosts").count, 1)
     }
@@ -62,8 +62,36 @@ final class CoreTests: ScreenTestCase {
     func testWrongPassword() throws {
         try start(vault(), secrets: ["host-pw-\(id)": "not-the-password"])
         connect()
-        XCTAssertTrue(has("•", timeout: 20)); RunLoop.current.run(until: Date() + 4); keep("Wrong password")
+        XCTAssertTrue(has("The server didn't accept the password", timeout: 20)); keep("Wrong password")
         XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] 'error 1' OR label CONTAINS 'NIOSSH'")).firstMatch.exists, "The message isn't written for people")
+        // The right one, remembered: the next connection doesn't ask.
+        type(password, into: "Password"); row("Remember it on this").tap(); button("Connect").tap(); noSavedPassword()
+        run("echo in", writes: "asked", "in")
+        button("Close session").tap(); open("Hosts"); row("Test server").tap()
+        run("echo remembered", writes: "remembered", "remembered")
+    }
+
+    /// Nothing is saved: the app asks, and forgets the password when it isn't told to remember it.
+    func testAsksForPassword() throws {
+        try start(vault())
+        connect(); XCTAssertTrue(has("Password for \(user)@127.0.0.1", timeout: 20)); keep("Password question")
+        type(password, into: "Password"); button("Connect").tap(); noSavedPassword()
+        run("echo in", writes: "asked2", "in")
+        // Reconnect in the same session doesn't ask again.
+        app.typeText("exit\n"); XCTAssertTrue(has("Session ended", timeout: 10)); keep("Session ended"); button("Reconnect").tap()
+        run("echo again", writes: "again2", "again")
+        button("Close session").tap(); open("Hosts"); row("Test server").tap()
+        XCTAssertTrue(has("Password for \(user)@127.0.0.1", timeout: 20), "The password was remembered without being asked to"); button("Cancel").tap()
+        eventually("Cancel closes the session") { !app.buttons["Close session"].exists }
+    }
+
+    /// Files from the menu of a host, without a terminal.
+    func testFilesFromHostMenu() throws {
+        try start(vault(), secrets: ["host-pw-\(id)": password])
+        open("Hosts"); button("More for Test server").tap(); button("Files").tap()
+        XCTAssertTrue(asksToTrust(20)); button("Trust").tap()
+        XCTAssertTrue(has("..", timeout: 20), "The files don't show"); keep("Files from the host menu"); button("Done").tap()
+        XCTAssertFalse(app.buttons["Close session"].exists, "A terminal opened too")
     }
 
     /// Makes a key in the app, puts it on the server with the password, and signs in with it.
@@ -73,8 +101,7 @@ final class CoreTests: ScreenTestCase {
         open("Hosts"); row("Test server").press(forDuration: 1.2); button("Add SSH Key to Server").tap()
         button("Generate a new key first").tap(); button("Generate").tap(); button("Done").tap()
         app.secureTextFields.firstMatch.tap(); app.typeText(password); button("Add Key to Server").tap()
-        let a = app.alerts["Unknown host"]
-        XCTAssertTrue(a.waitForExistence(timeout: 20)); a.buttons["Trust & Save"].tap()
+        XCTAssertTrue(asksToTrust(20)); button("Trust").tap()
         XCTAssertTrue(has("Key login verified", timeout: 40), "The key wasn't added"); keep("Key added"); button("Done").tap(); noSavedPassword()
         XCTAssertNotNil(try savedList("hosts")[0]["keyID"])
         row("Test server").tap()
@@ -152,9 +179,14 @@ final class CoreTests: ScreenTestCase {
         connect(); run("echo up", writes: "drop", "up")
         app.typeText("kill -9 $PPID\n")
         RunLoop.current.run(until: Date() + 5); keep("Connection dropped")
-        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] 'closed' OR label CONTAINS[c] 'disconnected' OR label CONTAINS[c] 'ended' OR label CONTAINS[c] 'lost'")).firstMatch.waitForExistence(timeout: 10), "Nothing says that the connection is gone")
-        button("Close session").tap(); open("Hosts"); row("Test server").tap()
+        XCTAssertTrue(has("Connection lost", timeout: 10), "Nothing says that the connection is gone")
+        button("Reconnect").tap()
         run("echo reconnected", writes: "reconnect", "reconnected")
+        #if !targetEnvironment(macCatalyst)
+        // Gone while the app was away: it connects again on its own.
+        app.typeText("(sleep 3; kill -9 $PPID) &\n"); XCUIDevice.shared.press(.home); RunLoop.current.run(until: Date() + 8); app.activate()
+        run("echo alone", writes: "alone", "alone", timeout: 40)
+        #endif
     }
 
     /// A network that goes silent, as when a phone loses its signal: Keep Alive must notice it.
@@ -162,8 +194,7 @@ final class CoreTests: ScreenTestCase {
         try start(vault(settings: ["keepAlive": 15]), secrets: ["host-pw-\(id)": password])
         connect(); run("echo up", writes: "silent", "up")
         app.typeText("kill -STOP $PPID\n")
-        let gone = app.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] 'answer' OR label CONTAINS[c] 'closed' OR label CONTAINS[c] 'disconnected' OR label CONTAINS[c] 'lost'")).firstMatch
-        XCTAssertTrue(gone.waitForExistence(timeout: 100), "The app doesn't notice that the server stopped answering"); keep("Server went silent")
+        XCTAssertTrue(has("The server stopped answering after", timeout: 100), "The app doesn't notice that the server stopped answering"); keep("Server went silent")
     }
 
     func testEveryTerminalTheme() throws {

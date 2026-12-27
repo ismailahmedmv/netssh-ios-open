@@ -226,6 +226,7 @@ final class Vault: ObservableObject {
         return try? JSONEncoder().encode(s)
     }
 
+    func hosts(in group: UUID) -> [Host] { hosts.filter { $0.groupID == group } }
     /// Deletes a group. Its hosts stay, without a group.
     func deleteGroup(_ id: UUID) {
         groups.removeAll { $0.id == id }

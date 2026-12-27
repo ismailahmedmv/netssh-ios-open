@@ -164,20 +164,33 @@ class ScreenTestCase: XCTestCase {
             while Date() < end {
                 let side = app.staticTexts.matching(NSPredicate(format: "label == %@", name)).allElementsBoundByIndex
                     .filter { $0.exists && $0.frame.minX < 300 && $0.isHittable }.max { $0.frame.minY < $1.frame.minY }
-                if let side { side.tap(); return }
+                if let side {
+                    side.tap()
+                    // Inside a group, the sidebar row is chosen already and does nothing.
+                    let back = app.navigationBars.buttons["Hosts"]
+                    if page == "Hosts", back.waitForExistence(timeout: 0.5), back.isHittable { back.tap() }
+                    return
+                }
                 RunLoop.current.run(until: Date() + 0.3)
             }
             keep("missing: \(page)"); XCTFail("“\(page)” isn't in the sidebar", file: file, line: line)
             return
         }
-        let tab = page == "Connections" ? "Connections" : ["Settings", "Sync", "Profile"].contains(page) ? "Profile" : "Vaults"
+        let tab = page == "Connections" ? "Connections" : ["Settings", "Sync", "Profile"].contains(page) ? "Profile" : "Hosts"
         find(app.tabBars.buttons.matching(NSPredicate(format: "label == %@", tab)), tab, file: file, line: line).tap()
-        let root = tab == "Vaults" ? "Personal" : tab
-        for _ in 0..<3 where !app.navigationBars[root].exists { app.navigationBars.buttons.element(boundBy: 0).tap(); _ = app.navigationBars[root].waitForExistence(timeout: 2) }
+        for _ in 0..<3 where !app.navigationBars[tab].exists { app.navigationBars.buttons.element(boundBy: 0).tap(); _ = app.navigationBars[tab].waitForExistence(timeout: 2) }
         guard page != tab else { return }
-        find(app.staticTexts.matching(NSPredicate(format: "label == %@", page)), page, file: file, line: line).tap()
+        if tab == "Hosts" { button("Other pages", file: file, line: line).tap(); button(page, file: file, line: line).tap() }
+        else { find(app.staticTexts.matching(NSPredicate(format: "label == %@", page)), page, file: file, line: line).tap() }
         XCTAssertTrue(app.navigationBars[page == "Logs" ? "Session logs" : page].waitForExistence(timeout: 10), "\(page) didn't open", file: file, line: line)
     }
+    /// Opens a group of the Hosts page.
+    func openGroup(_ name: String, file: StaticString = #filePath, line: UInt = #line) {
+        open("Hosts", file: file, line: line); row(name, file: file, line: line).tap()
+        XCTAssertTrue(app.navigationBars[name].waitForExistence(timeout: 10), "The group \(name) didn't open", file: file, line: line)
+    }
+    /// Unfolds "More options" in New Host.
+    func moreOptions() { scroll(to: { app.buttons["More options"].firstMatch }, "More options").tap() }
     /// The + button of the page.
     func plus() -> XCUIElement { find(app.navigationBars.buttons.matching(NSPredicate(format: "label IN %@ OR identifier == 'plus'", ["Add", "plus", "New Host"])), "+") }
     /// The ✓ and ✕ of a form.

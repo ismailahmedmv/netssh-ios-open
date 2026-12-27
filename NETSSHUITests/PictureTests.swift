@@ -22,7 +22,7 @@ final class PictureTests: ScreenTestCase {
         XCUIDevice.shared.orientation = split ? .portrait : .landscapeLeft
         defer { XCUIDevice.shared.orientation = .portrait }
         for page in ["Hosts", "Keychain", "Settings"] { open(page); keep("turned \(page)") }
-        open("Hosts"); editFirstHost(); keep("turned Edit Host")
+        editFirstHost(); keep("turned Edit Host")
     }
     #endif
 
@@ -34,11 +34,12 @@ final class PictureTests: ScreenTestCase {
         func shots(_ name: String, _ n: Int) { for i in 1...n { shot("\(name) \(i)"); if i < n { swipeUpInForm() } } }
         let long = textSize == nil ? 1 : 2
 
-        if !split { open("Hosts"); app.navigationBars.buttons.element(boundBy: 0).tap(); shot("Vaults") }
-        open("Hosts"); shots("Hosts", long)
-        open("Hosts"); editFirstHost(); shots("Edit Host", 3 * long); close().tap()
+        if !split { open("Hosts"); button("Other pages").tap(); shot("Other pages"); button("Logs").tap() }
+        open("Hosts"); shots("Hosts", long); openGroup("Production"); shot("Group")
+        plus().tap(); shots("New Host", long); moreOptions(); shots("New Host more", 2 * long); close().tap()
+        editFirstHost(); shots("Edit Host", 2 * long); close().tap()
         open("Hosts"); row("192.0.2.44").press(forDuration: 1.2); shot("Host menu"); button("Delete").tap(); shot("Delete question"); button("Cancel").tap()
-        open("Hosts"); row("Web Server").press(forDuration: 1.2); button("Add SSH Key to Server").tap(); shots("Add Key to Server", long); close().tap()
+        openGroup("Production"); row("Web Server").press(forDuration: 1.2); button("Add SSH Key to Server").tap(); shots("Add Key to Server", long); close().tap()
         open("Keychain"); shots("Keychain", long)
         for (item, name) in [("Generate Key", "Generate Key"), ("Paste Key", "Paste Key"), ("New Identity", "New Identity")] {
             plus().tap(); button(item).tap(); shot(name); close().tap()
@@ -55,5 +56,5 @@ final class PictureTests: ScreenTestCase {
         open("Settings"); shots("Settings", 3 * long)
     }
 
-    private func editFirstHost() { row("Web Server").press(forDuration: 1.2); button("Edit").tap(); _ = app.navigationBars["Edit Host"].waitForExistence(timeout: 5) }
+    private func editFirstHost() { openGroup("Production"); row("Web Server").press(forDuration: 1.2); button("Edit").tap(); _ = app.navigationBars["Edit Host"].waitForExistence(timeout: 5) }
 }

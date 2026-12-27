@@ -272,57 +272,26 @@ final class AIInstaller: ObservableObject {
     @Published var log: [String] = []
     @Published var notes: [String] = []
 
-    private var client: SSHClient?
-    private var owned: [SSHClient] = []
+    let connection: SideConnection
     private var partial = ""
     private var markers: [String: String] = [:]
 
-    init(host: Host) { self.host = host }
+    init(host: Host) { self.host = host; connection = SideConnection(host: host) }
 
     var busy: Bool { phase == .checking || phase == .installing }
 
-    struct Failure: LocalizedError { let msg: String; var errorDescription: String? { msg } }
-
-    /// Reuses the open terminal's connection when there is one; otherwise opens a new one.
-    /// The host key must already be trusted, so this never needs a host key prompt.
-    private func connect() async throws -> SSHClient {
-        if let c = client { return c }
-        if let s = Sessions.shared.open.first(where: { $0.host.id == host.id && $0.connected }), let c = s.client { client = c; return c }
-        let hid = "\(host.hostname):\(host.port)"
-        guard Vault.shared.knownHosts.contains(where: { $0.host == hid }) else {
-            throw Failure(msg: "Connect to \(host.title) once first, so you can check and trust its host key.")
-        }
-        let auth = try TerminalSession.authMethod(for: host)
-        let validator = TOFUValidator(hostID: hid) { _, _ in false }
-        let c: SSHClient
-        if let jump = Vault.shared.host(host.jumpHostID) {
-            let jid = "\(jump.hostname):\(jump.port)"
-            let jc = try await SSHClient.connect(host: jump.hostname, port: jump.port, authenticationMethod: try TerminalSession.authMethod(for: jump),
-                                                 hostKeyValidator: .custom(TOFUValidator(hostID: jid) { _, _ in false }), reconnect: .never)
-            owned.append(jc)
-            c = try await jc.jump(to: SSHClientSettings(host: host.hostname, port: host.port, authenticationMethod: { auth }, hostKeyValidator: .custom(validator)))
-        } else {
-            c = try await SSHClient.connect(host: host.hostname, port: host.port, authenticationMethod: auth,
-                                            hostKeyValidator: .custom(validator), reconnect: .never)
-        }
-        owned.append(c); client = c
-        return c
-    }
-
-    private func disconnect() {
-        let cs = owned; owned = []; client = nil
-        Task { for c in cs.reversed() { try? await c.close() } }
-    }
-
     /// Closes our own connection when the sheet goes away, unless an install is still running.
-    func release() { if !busy { disconnect() } }
+    func release() {
+        connection.questions.cancel()   // nobody can see it any more
+        if !busy { connection.close() }
+    }
 
     func check() {
         guard !busy else { return }
         phase = .checking
         Task {
             do {
-                let c = try await connect()
+                let c = try await connection.open()
                 let out = String(buffer: try await c.executeCommand(AIShell.wrap(AIShell.checkScript), maxResponseSize: 64 * 1024, mergeStreams: false))
                 let i = AIServerInfo(parsing: out)
                 info = i
@@ -333,7 +302,7 @@ final class AIInstaller: ObservableObject {
             } catch {
                 phase = .failed(SSHError.friendly(error))
             }
-            if phase != .ready { disconnect() }
+            if phase != .ready { connection.close() }
         }
     }
 
@@ -350,7 +319,7 @@ final class AIInstaller: ObservableObject {
         Task {
             var installed = info.installed
             do {
-                let c = try await connect()
+                let c = try await connection.open()
                 for t in tools {
                     rows[t.id] = .running
                     markers = [:]; partial = ""
@@ -384,7 +353,7 @@ final class AIInstaller: ObservableObject {
             } catch {
                 phase = .failed(SSHError.friendly(error))
             }
-            disconnect()
+            connection.close()
         }
     }
 
@@ -429,7 +398,7 @@ struct AIToolsView: View {
                     Section {
                         ForEach(AITool.all.filter { $0.more }) { row($0, info) }
                     } header: { Text("More") } footer: {
-                        Text("Installs to your home folder (usually ~/.local/bin). Nothing runs as root. Each tool's own official install script is used.")
+                        Text("Installs to your home folder (usually ~/.local/bin), without sudo. Each tool's own official install script is used.")
                     }
                 }
                 if !model.notes.isEmpty {
@@ -448,6 +417,7 @@ struct AIToolsView: View {
             }
             .safeAreaInset(edge: .bottom) { bottomBar }
         }
+        .connectQuestions(model.connection.questions)
         .onAppear { if model.phase == .idle { model.check() } }
         .onDisappear { model.release() }
     }

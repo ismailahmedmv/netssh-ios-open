@@ -11,6 +11,21 @@ enum SidebarItem: Hashable {
     case hosts, keychain, forwards, snippets, knownHosts, logs
     case connections, account, settings
     case session(UUID)
+
+    @MainActor @ViewBuilder var page: some View {
+        switch self {
+        case .hosts: HostsView()
+        case .keychain: KeychainView()
+        case .forwards: ForwardsView()
+        case .snippets: SnippetsView()
+        case .knownHosts: KnownHostsView()
+        case .logs: LogsView()
+        case .connections: ConnectionsView()
+        case .account: SyncSettingsView()
+        case .settings: SettingsView()
+        case .session: EmptyView()
+        }
+    }
 }
 
 struct SplitRootView: View {
@@ -72,22 +87,7 @@ struct SplitRootView: View {
                 ContentUnavailableView("No session", systemImage: "terminal", description: Text("Pick a host to connect."))
             }
         case let item:
-            NavigationStack { page(item) }.id(item)
-        }
-    }
-
-    @ViewBuilder func page(_ item: SidebarItem) -> some View {
-        switch item {
-        case .hosts: HostsView()
-        case .keychain: KeychainView()
-        case .forwards: ForwardsView()
-        case .snippets: SnippetsView()
-        case .knownHosts: KnownHostsView()
-        case .logs: LogsView()
-        case .connections: ConnectionsView()
-        case .account: SyncSettingsView()
-        case .settings: SettingsView()
-        case .session: EmptyView()
+            NavigationStack { item.page }.id(item)
         }
     }
 

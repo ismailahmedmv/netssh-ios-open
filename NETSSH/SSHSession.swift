@@ -8,46 +8,24 @@ import NIOCore
 import NIOSSH
 import SwiftTerm
 
-// MARK: - Host key check (trust on first use, then verify)
-
-final class TOFUValidator: NIOSSHClientServerAuthenticationDelegate, @unchecked Sendable {
-    let hostID: String
-    let ask: (String, String) async -> Bool      // (keyType, fingerprint) -> trust?
-    init(hostID: String, ask: @escaping (String, String) async -> Bool) { self.hostID = hostID; self.ask = ask }
-
-    func validateHostKey(hostKey: NIOSSHPublicKey, validationCompletePromise: EventLoopPromise<Void>) {
-        let (type, fp) = HostKeyProbe.fingerprint(hostKey)
-        let id = hostID
-        Task { @MainActor in
-            let vault = Vault.shared
-            if let known = vault.knownHosts.first(where: { $0.host == id }) {
-                if known.fingerprint == fp { validationCompletePromise.succeed(()) }
-                else { validationCompletePromise.fail(SSHError.hostKeyChanged(fp)) }
-                return
-            }
-            if await self.ask(type, fp) {
-                vault.knownHosts.append(KnownHost(host: id, keyType: type, fingerprint: fp))
-                validationCompletePromise.succeed(())
-            } else {
-                validationCompletePromise.fail(SSHError.rejected)
-            }
-        }
-    }
-}
-
 // MARK: - Terminal session
 
 @MainActor
 final class TerminalSession: NSObject, ObservableObject, Identifiable, TerminalViewDelegate {
     let id = UUID()
-    let host: Host
+    /// As it was saved when the last connection was started.
+    @Published private(set) var host: Host
     @Published var status: String = "Connecting…"
     @Published var title: String = ""
     @Published var connected = false
+    /// Why it isn't connected; nil while it is, and while connecting.
+    @Published private(set) var end: SessionEnd?
     /// The server refused a key sign-in; the terminal then offers "Add Key to Server".
-    @Published var keyRefused = false
+    @Published private(set) var keyRefused = false
     @Published var log: [String] = []
-    @Published var pendingHostKey: (type: String, fingerprint: String)?
+    /// "Trust this server?" and the password question.
+    let questions = ConnectQuestions()
+    private lazy var signIn = SignIn(store: Vault.shared, asker: questions.asker { [weak self] in self?.say($0) })
     /// Waiting for Face ID / passcode before it can be shown again (see SessionLock.swift).
     @Published var locked = false
     /// When the session last went out of view; nil while it is on screen.
@@ -59,23 +37,34 @@ final class TerminalSession: NSObject, ObservableObject, Identifiable, TerminalV
     private var outputTail: [UInt8] = []
     private var scanWaiting = false
     private var dismissedLinks: Set<String> = []
-    private var hostKeyContinuation: CheckedContinuation<Bool, Never>?
 
     let terminalView: SwiftTerm.TerminalView
     private(set) var client: SSHClient?
     private var writer: TTYStdinWriter?
     private var started = Date()
-    /// Which host `pendingHostKey` is about: the jump host or the target.
-    @Published var pendingHostKeyHost: String?
     /// The connection to the jump host that `client` runs through, if there is one.
     private var jumpClient: SSHClient?
     /// Set when the user closes the session, so a connection that is still being set up is dropped too.
     private var closed = false
+    /// From the start of a connection until it has ended.
+    private var running = false
+    /// Coming back to the app is being handled.
+    private var returning = false
+    /// Connecting again without being asked.
+    private var automatic = false
+    /// The last failure needs the user, so it isn't tried again on its own.
+    private var refused = false
+    /// How the connection before this one ended.
+    private var lastEnd: SessionEnd?
     /// Translates text for a host whose charset isn't UTF-8.
-    private let charset: HostCharset?
+    private var charset: HostCharset?
     private var scrollback: Int?
-    private var keepAlive: Task<Void, Never>?
+    private var keepAlive: KeepAlive?
+    private var keepAliveTask: Task<Void, Never>?
     private var stoppedAnswering = false
+    /// The shell ended on its own, so the connection wasn't lost.
+    private var shellEnded = false
+    private var stopping: Task<Void, Never>?
     private var forwards: [RunningForward] = []
     /// The Port Forwarding rules this session runs or is starting.
     private(set) var forwardIDs: Set<UUID> = []
@@ -120,93 +109,55 @@ final class TerminalSession: NSObject, ObservableObject, Identifiable, TerminalV
         if scrollback != s.scrollback { scrollback = s.scrollback; terminalView.changeScrollback(s.scrollback) }
     }
 
-    func answerHostKey(_ trust: Bool) {
-        pendingHostKey = nil
-        pendingHostKeyHost = nil
-        hostKeyContinuation?.resume(returning: trust)
-        hostKeyContinuation = nil
-    }
-
-    private func authMethod() throws -> SSHAuthenticationMethod { try Self.authMethod(for: host) }
-
-    static func authMethod(for host: Host) throws -> SSHAuthenticationMethod {
-        let vault = Vault.shared
-        let identity = vault.identity(host.identityID)
-        let user = !host.username.isEmpty ? host.username : (identity?.username ?? "root")
-        if let key = vault.key(host.keyID ?? identity?.keyID), let pem = Secrets.get(key.secretAccount) {
-            do { return try KeyTools.read(pem, passphrase: Secrets.get(key.passphraseAccount)).auth(user) } catch { throw SSHError.badKey(error.localizedDescription) }
-        }
-        if let pw = Secrets.get(host.passwordAccount) ?? identity.flatMap({ Secrets.get($0.passwordAccount) }) {
-            return .passwordBased(username: user, password: pw)
-        }
-        throw SSHError.noCredentials
-    }
-
     func start() {
+        guard !running, !closed else { return }
+        running = true
         Task { await run() }
+    }
+
+    /// Connects again in the same terminal, with the host as it is saved now. The text on screen stays.
+    func reconnect() {
+        guard !running, !closed else { return }
+        host = Vault.shared.host(host.id) ?? host
+        charset = HostCharset(host.charset)
+        lastEnd = end; end = nil; keyRefused = false; stoppedAnswering = false; log = []; title = ""; dismissSignInLink()
+        // A full-screen program that was cut off can't put the terminal back to normal itself.
+        terminalView.feed(text: "\u{1b}[?1049l\u{1b}[?1000l\u{1b}[?1002l\u{1b}[?1003l\u{1b}[?1006l\u{1b}[?2004l\u{1b}[?1l\u{1b}>\u{1b}[?25h\u{1b}7\u{1b}[r\u{1b}8\u{1b}[0m\u{1b}[2 q\r\n")
+        start()
+    }
+
+    /// The user is back in the app. iOS pauses NET SSH soon after they leave it, and the connection may be gone by now.
+    /// `paused`: the app or the Mac was asleep, so an open connection is checked too.
+    func returned(paused: Bool) async {
+        guard !returning else { return }
+        returning = true; defer { returning = false }
+        if connected {
+            guard paused else { return }
+            // Long enough for Wi-Fi to come back. A connection that is already closed says so at once.
+            if await keepAlive?.answers(within: .seconds(10)) ?? true { await reopenForwards(); return }
+            if connected { stoppedAnswering = true; closeClients() }
+            for _ in 0..<50 where running { try? await Task.sleep(for: .milliseconds(100)) }
+        }
+        // Not when it would have to ask for a password: then the Reconnect button stays. The network may need a moment, so it tries three times.
+        for wait in [0, 2, 5] {
+            try? await Task.sleep(for: .seconds(wait))
+            guard end?.kind == .lost, signIn.hasLogin(for: Vault.shared.host(host.id) ?? host) else { return }
+            automatic = true; defer { automatic = false }
+            reconnect()
+            while running, !connected { try? await Task.sleep(for: .milliseconds(200)) }
+        }
     }
 
     private func say(_ s: String) { log.append(s); status = s }
 
-    /// Shows the "Unknown host" question and waits for the answer.
-    private func askHostKey(_ name: String, _ type: String, _ fp: String) async -> Bool {
-        if closed { return false }
-        answerHostKey(false)   // only one question at a time, so none is left waiting forever
-        return await withCheckedContinuation { cont in
-            self.hostKeyContinuation = cont
-            self.pendingHostKeyHost = name
-            self.pendingHostKey = (type, fp)
-        }
-    }
-
-    /// Asks about an unknown host before connecting to it. Citadel gives a login 10 seconds in total,
-    /// so asking during the connection would time out while the user reads the fingerprint.
-    private func confirmHostKey(_ hostname: String, _ port: Int, through jump: SSHClient? = nil) async throws {
-        let hid = "\(hostname):\(port)"
-        if Vault.shared.knownHosts.contains(where: { $0.host == hid }) { return }
-        say("Checking host key of \(hostname)")
-        let (type, fp) = try await HostKeyProbe.fetch(host: hostname, port: port, through: jump)
-        guard await askHostKey(hostname, type, fp) else { throw SSHError.rejected }
-        Vault.shared.knownHosts.append(KnownHost(host: hid, keyType: type, fingerprint: fp))
-        say("Host key saved (\(fp))")
-    }
-
     private func run() async {
+        await stopping?.value   // the ports of the last connection
+        refused = false
         do {
             say("Resolving \(host.hostname)")
-            let auth = try authMethod()
-            let validator = TOFUValidator(hostID: "\(host.hostname):\(host.port)") { [weak self, name = host.hostname] type, fp in
-                await self?.askHostKey(name, type, fp) ?? false
-            }
-            var target = host
-            var client: SSHClient
-            if host.jumpHostID != nil, Vault.shared.host(host.jumpHostID) == nil { throw SSHError.jumpHostGone }   // never connect around it
-            if let jump = Vault.shared.host(host.jumpHostID) {
-                try await confirmHostKey(jump.hostname, jump.port)
-                say("Connecting via jump host \(jump.title)")
-                let jc = try await SSHClient.connect(host: jump.hostname, port: jump.port,
-                                                     authenticationMethod: try Self.authMethod(for: jump),
-                                                     hostKeyValidator: .custom(TOFUValidator(hostID: "\(jump.hostname):\(jump.port)") { _, _ in false }),   // already asked above
-                                                     reconnect: .never)
-                jumpClient = jc
-                if closed { closeClients(); return }
-                try await confirmHostKey(target.hostname, target.port, through: jc)
-                if closed { closeClients(); return }
-                client = try await jc.jump(to: SSHClientSettings(host: target.hostname, port: target.port,
-                                                                 authenticationMethod: { auth }, hostKeyValidator: .custom(validator)))
-            } else {
-                try await confirmHostKey(host.hostname, host.port)
-                say("Connecting to \(host.hostname):\(host.port)")
-                client = try await SSHClient.connect(host: host.hostname, port: host.port,
-                                                     authenticationMethod: auth,
-                                                     hostKeyValidator: .custom(validator),
-                                                     reconnect: .never)
-            }
-            // Closed while it was still connecting: drop the connection instead of keeping it open unseen.
-            if closed { self.client = client; closeClients(); return }
-            target.lastConnected = Date()
-            if let i = Vault.shared.hosts.firstIndex(where: { $0.id == target.id }) { Vault.shared.hosts[i].lastConnected = Date() }
-            self.client = client
+            let (client, jump) = try await signIn.connect(to: host)
+            self.client = client; jumpClient = jump
+            if let i = Vault.shared.hosts.firstIndex(where: { $0.id == host.id }) { Vault.shared.hosts[i].lastConnected = Date() }
             say("Authenticated")
             applyAppearance()
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.applyAppearance() }
@@ -214,49 +165,64 @@ final class TerminalSession: NSObject, ObservableObject, Identifiable, TerminalV
             started = Date()
             startKeepAlive(client)
             startForwards()
-            let term = terminalView.terminalDimensions
-            let pty = SSHChannelRequestEvent.PseudoTerminalRequest(
-                wantReply: true, term: Vault.shared.settings.emulation,
-                terminalCharacterWidth: term.cols, terminalRowHeight: term.rows,
-                terminalPixelWidth: 0, terminalPixelHeight: 0, terminalModes: .init([:]))
-            let env = host.env.map { SSHChannelRequestEvent.EnvironmentRequest(wantReply: false, name: $0.key, value: $0.value) }
-            let startupCommand = self.startupCommand
-            try await client.withPTY(pty, environment: env) { inbound, outbound in
-                await MainActor.run { self.writer = outbound }
-                if let snip = Vault.shared.snippet(self.host.startupSnippetID), snip.variables.isEmpty {
-                    let line = Array((snip.script + "\n").utf8)
-                    try await outbound.write(ByteBuffer(bytes: self.charset?.encode(line) ?? line))
-                }
-                if let cmd = startupCommand {
-                    let line = Array((cmd + "\n").utf8)
-                    try await outbound.write(ByteBuffer(bytes: self.charset?.encode(line) ?? line))
-                }
-                for try await chunk in inbound {
-                    switch chunk {
-                    case .stdout(let buf), .stderr(let buf):
-                        let bytes = Array(buf.readableBytesView)
-                        await MainActor.run {
-                            let text = self.charset?.decode(bytes) ?? bytes
-                            self.terminalView.feed(byteArray: text[...])
-                            self.scanForSignIn(text)
-                        }
-                    }
+            shellEnded = false
+            var problem: Error?
+            do { try await shell(client) } catch { problem = error }
+            finish(.after(Date().timeIntervalSince(started), ended: shellEnded, silent: stoppedAnswering, up: client.isConnected, error: problem))
+        } catch is SignIn.Cancelled {
+            running = false
+            // Back to what was there before the question: the last connection's text, or nothing.
+            if closed { return }
+            if let lastEnd { end = lastEnd; status = lastEnd.title } else { Sessions.shared.close(self) }
+        } catch {
+            if case SSHError.keyRefused = error { keyRefused = true }
+            switch error { case SSHError.keyRefused, SSHError.hostKeyChanged, SSHError.rejected, SSHError.jump, SSHError.badKey, SSHError.jumpHostGone: refused = true; default: break }
+            // It was connected before, so for the user it is still a lost connection.
+            finish(automatic && !refused ? SessionEnd(kind: .lost, message: SSHError.friendly(error)) : .failed(error))
+        }
+    }
+
+    /// Opens the shell and shows its output until it ends.
+    private func shell(_ client: SSHClient) async throws {
+        let term = terminalView.terminalDimensions
+        let pty = SSHChannelRequestEvent.PseudoTerminalRequest(
+            wantReply: true, term: Vault.shared.settings.emulation,
+            terminalCharacterWidth: term.cols, terminalRowHeight: term.rows,
+            terminalPixelWidth: 0, terminalPixelHeight: 0, terminalModes: .init([:]))
+        let env = host.env.map { SSHChannelRequestEvent.EnvironmentRequest(wantReply: false, name: $0.key, value: $0.value) }
+        let startupCommand = self.startupCommand
+        try await client.withPTY(pty, environment: env) { inbound, outbound in
+            await MainActor.run { self.writer = outbound }
+            if let snip = Vault.shared.snippet(self.host.startupSnippetID), snip.variables.isEmpty {
+                let line = Array((snip.script + "\n").utf8)
+                try await outbound.write(ByteBuffer(bytes: self.charset?.encode(line) ?? line))
+            }
+            if let cmd = startupCommand {
+                let line = Array((cmd + "\n").utf8)
+                try await outbound.write(ByteBuffer(bytes: self.charset?.encode(line) ?? line))
+            }
+            try await inbound.untilShellEnds { buf in
+                let bytes = Array(buf.readableBytesView)
+                await MainActor.run {
+                    let text = self.charset?.decode(bytes) ?? bytes
+                    self.terminalView.feed(byteArray: text[...])
+                    self.scanForSignIn(text)
                 }
             }
-            finish("Disconnected")
-        } catch {
-            let msg = SSHError.friendly(error)
-            let usesKey = Vault.shared.key(host.keyID ?? Vault.shared.identity(host.identityID)?.keyID) != nil
-            keyRefused = usesKey && msg.hasPrefix("Authentication failed")
-            finish(msg)
+            await MainActor.run { self.shellEnded = true }
         }
     }
 
     private func startKeepAlive(_ client: SSHClient) {
-        keepAlive = Task { [weak self] in
-            do { try await KeepAlive.run(client) { await MainActor.run { Duration.seconds(Vault.shared.settings.keepAlive) } } } catch { return }
-            self?.stoppedAnswering = true
-            self?.closeClients()
+        keepAliveTask = Task { [weak self] in
+            do {
+                let k = try await KeepAlive.on(client)
+                self?.keepAlive = k
+                try await k.run { await MainActor.run { Duration.seconds(Vault.shared.settings.keepAlive) } }
+            } catch { return }
+            guard let self, self.client === client, connected else { return }
+            stoppedAnswering = true
+            closeClients()
         }
     }
 
@@ -272,10 +238,12 @@ final class TerminalSession: NSObject, ObservableObject, Identifiable, TerminalV
     /// Does nothing when another session to the same host already runs the rule.
     private func startForward(_ rule: PortForward, announce: Bool = true) {
         if Sessions.shared.open.contains(where: { $0.forwardIDs.contains(rule.id) }) { return }
+        guard let client else { return }
         forwardIDs.insert(rule.id)
         Task {
+            /// Still the connection this rule was started for.
+            var live: Bool { self.live && self.client === client }
             do {
-                guard let client else { throw ForwardError("Not connected.") }
                 forwards.append(try await RunningForward.start(rule, over: client))
                 if live, announce { note("Forwarding \(rule.summary(host: host.title))") }
             } catch {
@@ -284,14 +252,17 @@ final class TerminalSession: NSObject, ObservableObject, Identifiable, TerminalV
                     note("Port forwarding \(rule.label.isEmpty ? rule.summary(host: host.title) : rule.label): \(error.localizedDescription)", color: 31)
                 } else { handOver(rule.id) }
             }
-            if !live { stopForwards() }   // the session ended while the port was being opened
+            if live { return }
+            stopForwards()   // the session ended while the port was being opened
+            await stopping?.value
+            if self.live, rule.isOn { startForward(rule, announce: false) }   // and is connected again by now
         }
     }
 
     private func stopForwards() {
-        let old = forwards
+        let old = forwards, before = stopping
         forwards = []
-        Task { for f in old { await f.stop(); handOver(f.rule.id) } }
+        stopping = Task { await before?.value; for f in old { await f.stop(); handOver(f.rule.id) } }
     }
 
     /// Lets go of a rule. Another open session to this host takes it over, so closing one of two doesn't end it.
@@ -314,7 +285,7 @@ final class TerminalSession: NSObject, ObservableObject, Identifiable, TerminalV
         terminalView.feed(text: (writer == nil ? "" : "\r\n") + "\u{1b}[\(color)m\(text)\u{1b}[0m\r\n")
     }
 
-    private func finish(_ msg: String) {
+    private func finish(_ e: SessionEnd) {
         if connected {
             Vault.shared.logs.insert(SessionLog(hostTitle: host.title, user: host.username, duration: Date().timeIntervalSince(started)), at: 0)
             if Vault.shared.logs.count > 500 { Vault.shared.logs.removeLast(Vault.shared.logs.count - 500) }   // they are saved with every change
@@ -322,9 +293,11 @@ final class TerminalSession: NSObject, ObservableObject, Identifiable, TerminalV
         connected = false
         writer = nil
         closeClients()
-        let msg = stoppedAnswering ? "The server stopped answering" : msg
-        say(msg)
-        terminalView.feed(text: "\r\n\u{1b}[33m[\(msg)]\u{1b}[0m\r\n")
+        end = e
+        running = false
+        status = e.kind == .failed ? e.message : e.title
+        if automatic { return }
+        terminalView.feed(text: "\r\n\u{1b}[33m[\(e.title). \(e.message)]\u{1b}[0m\r\n")
     }
 
     /// Keeps the last few KB of output and looks for an AI tool's sign-in link in it.
@@ -356,13 +329,15 @@ final class TerminalSession: NSObject, ObservableObject, Identifiable, TerminalV
 
     func disconnect() {
         closed = true
-        answerHostKey(false)   // a question nobody can see any more would wait forever
+        signIn.cancel()
+        questions.close()   // a question nobody can see any more would wait forever
         closeClients()
     }
 
     /// Closes the connection first, then the jump host it runs through.
     private func closeClients() {
-        keepAlive?.cancel()
+        keepAliveTask?.cancel()
+        keepAlive = nil
         stopForwards()
         let target = client, jump = jumpClient
         jumpClient = nil
@@ -441,17 +416,21 @@ final class Sessions: ObservableObject {
     private var extraTime = UIBackgroundTaskIdentifier.invalid
 
     init() {
-        if Platform.isMac { return }   // a Mac app keeps running in the background
-        let center = NotificationCenter.default   // UIKit posts both on the main thread
+        let center = NotificationCenter.default   // UIKit posts these on the main thread
+        if Platform.isMac {
+            // A Mac app keeps running in the background, but the Mac may have slept.
+            center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: nil) { [weak self] _ in MainActor.assumeIsolated { self?.macBecameActive() } }
+            return
+        }
         center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: nil) { [weak self] _ in MainActor.assumeIsolated { self?.enteredBackground() } }
         center.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: nil) { [weak self] _ in MainActor.assumeIsolated { self?.enteringForeground() } }
     }
 
     /// iOS suspends the app soon after the user leaves it. This asks for a little more time (usually about 30 seconds),
-    /// so a forwarded port can be used in another app for a moment.
+    /// so a short look at another app doesn't cost the connection, and a forwarded port can be used there for a moment.
     private func enteredBackground() {
-        guard extraTime == .invalid, open.contains(where: { !$0.forwardIDs.isEmpty }) else { return }
-        extraTime = UIApplication.shared.beginBackgroundTask(withName: "Port Forwarding") { [weak self] in MainActor.assumeIsolated { self?.endExtraTime() } }
+        guard extraTime == .invalid, open.contains(where: \.connected) else { return }
+        extraTime = UIApplication.shared.beginBackgroundTask(withName: "Open sessions") { [weak self] in MainActor.assumeIsolated { self?.endExtraTime() } }
     }
     private func endExtraTime() {
         guard extraTime != .invalid else { return }
@@ -460,10 +439,20 @@ final class Sessions: ObservableObject {
     }
     private func enteringForeground() {
         endExtraTime()
-        for s in open { Task { await s.reopenForwards() } }
+        for s in open { Task { await s.returned(paused: true) } }
+    }
+    private var lastActive = (date: Date(), awake: ProcessInfo.processInfo.systemUptime)
+    private func macBecameActive() {
+        // systemUptime stands still while the Mac sleeps.
+        let now = (date: Date(), awake: ProcessInfo.processInfo.systemUptime)
+        let slept = now.date.timeIntervalSince(lastActive.date) - (now.awake - lastActive.awake)
+        lastActive = now
+        for s in open { Task { await s.returned(paused: slept > 30) } }
     }
 
     func connect(_ host: Host, run command: String? = nil) {
+        // A session to this host that has ended is used again, so dead ones don't pile up.
+        if command == nil, let old = open.first(where: { $0.host.id == host.id && $0.end != nil && $0.startupCommand == nil }) { active = old; old.reconnect(); return }
         let s = TerminalSession(host: host)
         s.startupCommand = command
         open.append(s)

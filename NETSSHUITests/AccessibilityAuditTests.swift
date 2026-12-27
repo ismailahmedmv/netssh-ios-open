@@ -14,7 +14,7 @@ final class AccessibilityAuditTests: ScreenTestCase {
         continueAfterFailure = true
         try start(.filled(), textSize: textSize)
         for page in Self.pages + ["Connections"] + (split ? [] : ["Profile"]) + ["Sync", "Settings"] { open(page); try audit(page) }
-        open("Hosts"); plus().tap(); button("New Host").tap(); try audit("New Host"); close().tap()
+        openGroup("Production"); try audit("Group"); plus().tap(); try audit("New Host"); moreOptions(); try audit("New Host more options"); close().tap()
         open("Keychain"); plus().tap(); button("Paste Key").tap(); try audit("Paste Key"); close().tap()
         open("Port Forwarding"); plus().tap(); try audit("Port forward"); close().tap()
         open("Snippets"); plus().tap(); try audit("Snippet"); close().tap()

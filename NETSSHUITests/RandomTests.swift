@@ -18,11 +18,14 @@ final class RandomTests: ScreenTestCase {
         var r = Seeded(state: seed)
         let minutes = Double(env["NETSSH_RANDOM_MINUTES"] ?? "") ?? 6
         try start(.filled(style: seed == 11 ? "iOS 27" : "Liquid Glass", appearance: seed == 11 ? "Light" : "Dark"))
-        var steps: [String] = []
+        var steps: [String] = [], step = Date(), slow = 0
         let end = Date() + minutes * 60
         while Date() < end {
             if app.state == .notRunning { keep(text: steps.suffix(60).joined(separator: "\n"), "steps before the crash"); return XCTFail("NET SSH stopped after \(steps.count) taps (seed \(seed))") }
             if app.state != .runningForeground { app.activate(); _ = app.wait(for: .runningForeground, timeout: 10) }
+            // Something that keeps moving makes the test tool wait a minute before and after every tap. So a slow terminal is closed.
+            if Date().timeIntervalSince(step) > 30, case let close = app.buttons["Close session"].firstMatch, close.exists, close.isHittable { steps.append("close the terminal"); slow += 1; close.tap() }
+            step = Date()
             let x = Double.random(in: 0.02...0.98, using: &r), y = Double.random(in: 0.06...0.95, using: &r)
             let p = app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y))
             switch Int.random(in: 0..<20, using: &r) {
@@ -38,7 +41,8 @@ final class RandomTests: ScreenTestCase {
             }
         }
         XCTAssertNotEqual(app.state, .notRunning)
-        keep(text: "seed \(seed): \(steps.count) steps in \(Int(minutes)) minutes, no crash, \(stalls) stalls\n", "random")
+        keep(text: "seed \(seed): \(steps.count) steps in \(Int(minutes)) minutes, no crash, \(stalls) stalls, \(slow) slow terminals closed\n", "random")
+        XCTAssertGreaterThan(steps.count, 60, "Too few taps to say anything")
     }
 
     func testStartTime() throws {

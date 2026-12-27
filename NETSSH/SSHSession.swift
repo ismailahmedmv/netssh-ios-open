@@ -72,14 +72,14 @@ final class TerminalSession: NSObject, ObservableObject, Identifiable, TerminalV
     init(host: Host) {
         self.host = host
         self.charset = HostCharset(host.charset)
-        let tv = NetTerminalView(frame: CGRect(x: 0, y: 0, width: 400, height: 600))
+        // A steady block cursor from the start, so no blinking is ever started.
+        let tv = NetTerminalView(frame: CGRect(x: 0, y: 0, width: 400, height: 600), options: TerminalOptions(cursorStyle: .steadyBlock))
         self.terminalView = tv
         super.init()
         tv.enableMacSelection()
         terminalView.terminalDelegate = self
         terminalView.inputAccessoryView = UIView(frame: .zero)   // NET SSH draws its own key bar
         terminalView.focusEffect = nil   // no blue focus ring over the text on Mac and iPad keyboards
-        terminalView.feed(text: "\u{1b}[2 q")                     // steady block cursor
         applyAppearance()
     }
 

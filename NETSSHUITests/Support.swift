@@ -92,12 +92,23 @@ class ScreenTestCase: XCTestCase {
     }
     func button(_ label: String, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
         // On a Mac a choice in a menu, a tick box or a menu button isn't a "button", and some have a title instead of a label.
-        if isMac { return find(any(Self.macButtons).matching(NSPredicate(format: "label == %@ OR title == %@", label, label)), label, file: file, line: line) }
+        if isMac {
+            let p = NSPredicate(format: "label == %@ OR title == %@", label, label), end = Date() + 9
+            while Date() < end {
+                for q in [app.menuItems, any(Self.macButtons)] {
+                    if let b = q.matching(p).allElementsBoundByIndex.first(where: { $0.exists && $0.isHittable }) { return b }
+                }
+                RunLoop.current.run(until: Date() + 0.2)
+            }
+            return find(any(Self.macButtons).matching(p), label, timeout: 1, file: file, line: line)
+        }
         return find(app.buttons.matching(NSPredicate(format: "label == %@", label)), label, file: file, line: line)
     }
     static let macButtons: [XCUIElement.ElementType] = [.button, .menuItem, .menuButton, .popUpButton, .radioButton, .checkBox, .switch, .toggle, .disclosureTriangle]
     func any(_ types: [XCUIElement.ElementType]) -> XCUIElementQuery {
-        app.descendants(matching: .any).matching(NSPredicate(format: "elementType IN %@", types.map(\.rawValue)))
+        let p = NSPredicate(format: "elementType IN %@", types.map(\.rawValue))
+        // Only in windows on a Mac: its Touch Bar shows the buttons of a question a second time, and those can't be clicked.
+        return isMac ? app.windows.descendants(matching: .any).matching(p) : app.descendants(matching: .any).matching(p)
     }
     /// Questions of the app. A Mac shows them as a sheet of the window.
     var alerts: XCUIElementQuery { isMac ? any([.alert, .sheet, .dialog]) : app.alerts }
@@ -256,7 +267,7 @@ class ScreenTestCase: XCTestCase {
         keep("missing: +"); keep(text: app.debugDescription, "screen without +"); XCTFail("“+” isn't in the window's toolbar")
         return app.buttons["+"]
     }
-    private var formButtons: XCUIElementQuery { isMac ? app.buttons : app.navigationBars.buttons }
+    private var formButtons: XCUIElementQuery { isMac ? app.windows.buttons : app.navigationBars.buttons }
     /// The ✓ and ✕ of a form.
     func check() -> XCUIElement { find(formButtons.matching(NSPredicate(format: "label IN %@ OR identifier == 'checkmark'", ["checkmark", "Selected", "Done"])), "✓") }
     func close() -> XCUIElement { find(formButtons.matching(NSPredicate(format: "label IN %@ OR identifier == 'xmark'", ["xmark", "Close", "Cancel", "Done"])), "✕") }

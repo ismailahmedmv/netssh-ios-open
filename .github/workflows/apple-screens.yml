@@ -12,46 +12,31 @@ permissions:
   contents: read
 
 concurrency:
-  # While fixing the Mac tests, a commit marked (Mac tests) runs only those and leaves the iPhone and iPad run alone.
-  group: apple-screens-${{ github.ref }}-${{ contains(github.event.head_commit.message, '(Mac tests)') && 'mac' || 'all' }}
+  group: apple-screens-${{ github.ref }}
   cancel-in-progress: true
 
+# iPhone first, then iPad, then the Mac: free Macs are scarce.
 jobs:
-  build-iphone:
-    name: build iphone   # for iPad too
-    if: ${{ !github.event.repository.private && !contains(github.event.head_commit.message, '(Mac tests)') }}
-    runs-on: xcode-27
-    timeout-minutes: 60
-    env:
-      DEVICE: iphone
-    steps: &build
-      - uses: actions/checkout@v7
+  build-iphone:   # this run only: the finished build of run 52132809838, which has the same iPhone code
+    name: build iphone
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+    steps:
+      - uses: actions/download-artifact@v8
         with:
-          persist-credentials: false
-      - name: Install XcodeGen
-        run: |
-          curl -sSfL -o "$RUNNER_TEMP/xcodegen.zip" "https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip"
-          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP/xcodegen"
-          echo "XCODEGEN=$RUNNER_TEMP/xcodegen/xcodegen/bin/xcodegen" >> "$GITHUB_ENV"
-      - name: Build
-        run: scripts/ui-tests.sh "$DEVICE" build
+          name: products-iphone
+          path: build-ui
+          run-id: 52132809838
+          github-token: ${{ github.token }}
       - uses: actions/upload-artifact@v7
         with:
-          name: products-${{ env.DEVICE }}
+          name: products-iphone
           path: build-ui/products.tar
           if-no-files-found: error
           retention-days: 1
 
-  build-mac:
-    name: build mac
-    if: ${{ !github.event.repository.private }}
-    runs-on: xcode-27
-    timeout-minutes: 60
-    env:
-      DEVICE: mac
-    steps: *build
-
-  screens:
+  iphone:
     name: ${{ matrix.device }} ${{ matrix.part }}
     needs: build-iphone
     if: ${{ !github.event.repository.private }}
@@ -61,8 +46,8 @@ jobs:
       fail-fast: false
       max-parallel: 5
       matrix:
-        device: [iphone, ipad]
-        part: [pictures, checks, core, random]
+        device: [iphone]
+        part: [core, pictures, checks, random]
     steps: &screens
       - uses: actions/checkout@v7
         with:
@@ -86,10 +71,49 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
+  ipad:
+    name: ipad ${{ matrix.part }}
+    needs: [build-iphone, iphone]
+    if: ${{ !cancelled() && needs.build-iphone.result == 'success' }}
+    runs-on: xcode-27
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        device: [ipad]
+        part: [core, pictures, checks, random]
+    steps: *screens
+
+  build-mac:
+    name: build mac
+    needs: ipad
+    if: ${{ !cancelled() && !github.event.repository.private }}
+    runs-on: xcode-27
+    timeout-minutes: 60
+    env:
+      DEVICE: mac
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install XcodeGen
+        run: |
+          curl -sSfL -o "$RUNNER_TEMP/xcodegen.zip" "https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip"
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP/xcodegen"
+          echo "XCODEGEN=$RUNNER_TEMP/xcodegen/xcodegen/bin/xcodegen" >> "$GITHUB_ENV"
+      - name: Build
+        run: scripts/ui-tests.sh "$DEVICE" build
+      - uses: actions/upload-artifact@v7
+        with:
+          name: products-${{ env.DEVICE }}
+          path: build-ui/products.tar
+          if-no-files-found: error
+          retention-days: 1
+
   mac:
     name: mac ${{ matrix.part }}
     needs: build-mac
-    if: ${{ !github.event.repository.private }}
+    if: ${{ !cancelled() && needs.build-mac.result == 'success' }}
     runs-on: xcode-27
     timeout-minutes: 90
     strategy:

@@ -32,8 +32,11 @@ final class CoreTests: ScreenTestCase {
     }
     private func asksToTrust(_ timeout: TimeInterval) -> Bool { has("First time connecting to this server", timeout: timeout) }
     private func text(_ file: String) -> String? { try? String(contentsOfFile: "\(work)/\(file)", encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines) }
+    /// Waits for the connection: what is typed before it goes nowhere.
+    private func ready() { _ = app.images["terminal.fill"].firstMatch.waitForExistence(timeout: 20); RunLoop.current.run(until: Date() + 0.4) }
     /// Types a command that writes a file on the server, which proves that typing arrives and the shell answers.
     private func run(_ command: String, writes file: String, _ expected: String, timeout: TimeInterval = 25, line: UInt = #line) {
+        ready()
         app.typeText(command + " > \(work)/\(file)\n")
         eventually("“\(command)” ran on the server", timeout: timeout, line: line) { text(file) == expected }
     }
@@ -200,7 +203,7 @@ final class CoreTests: ScreenTestCase {
     func testEveryTerminalTheme() throws {
         for theme in ["Default", "Classic", "Termius Dark", "Light", "Solarized Dark", "Dracula", "Hacker"] {
             try start(vault(settings: ["themeName": theme]), secrets: ["host-pw-\(id)": password])
-            connect()
+            connect(); ready()
             app.typeText("clear; for i in 0 1 2 3 4 5 6 7; do printf \"\\033[3${i}mcolor $i \\033[1mbold\\033[0m\\n\"; done; echo ok > \(work)/theme\n")
             eventually("The colors are printed") { text("theme") == "ok" }
             try? FileManager.default.removeItem(atPath: "\(work)/theme")
@@ -216,8 +219,14 @@ final class CoreTests: ScreenTestCase {
         else { button("Hide terminal").tap(); open("Hosts"); open("Connections"); row("Test server").tap() }
         let locked = app.staticTexts["Session locked"].waitForExistence(timeout: 5)
         keep("Session locked"); XCTAssertTrue(locked, "The session opened without Face ID")
-        CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(), CFNotificationName("com.apple.BiometricKit_Sim.pearl.match" as CFString), nil, nil, true)
-        eventually("Face ID opens the session", timeout: 15) { !app.staticTexts["Session locked"].exists }
+        // The first time, iOS asks whether the app may use Face ID.
+        let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons.matching(NSPredicate(format: "label IN %@", ["Allow", "OK"])).firstMatch
+        if allow.waitForExistence(timeout: 4) { keep("May the app use Face ID"); allow.tap() }
+        eventually("Face ID opens the session", timeout: 20) {
+            CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(), CFNotificationName("com.apple.BiometricKit_Sim.pearl.match" as CFString), nil, nil, true)
+            RunLoop.current.run(until: Date() + 1)
+            return !app.staticTexts["Session locked"].exists
+        }
         run("echo open", writes: "unlocked", "open")
     }
 

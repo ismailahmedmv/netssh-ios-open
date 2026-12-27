@@ -16,16 +16,14 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  build:
-    name: build ${{ matrix.device }}
+  build-iphone:
+    name: build iphone   # for iPad too
     if: ${{ !github.event.repository.private }}
     runs-on: xcode-27
     timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        device: [iphone, mac]   # the iPhone build is for iPad too
-    steps:
+    env:
+      DEVICE: iphone
+    steps: &build
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
@@ -35,18 +33,27 @@ jobs:
           unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP/xcodegen"
           echo "XCODEGEN=$RUNNER_TEMP/xcodegen/xcodegen/bin/xcodegen" >> "$GITHUB_ENV"
       - name: Build
-        run: scripts/ui-tests.sh ${{ matrix.device }} build
+        run: scripts/ui-tests.sh "$DEVICE" build
       - uses: actions/upload-artifact@v7
         with:
-          name: products-${{ matrix.device }}
+          name: products-${{ env.DEVICE }}
           path: build-ui/products.tar
           if-no-files-found: error
           retention-days: 1
 
+  build-mac:
+    name: build mac
+    if: ${{ !github.event.repository.private }}
+    runs-on: xcode-27
+    timeout-minutes: 60
+    env:
+      DEVICE: mac
+    steps: *build
+
   screens:
     name: ${{ matrix.device }} ${{ matrix.part }}
-    needs: build
-    if: ${{ !cancelled() && !github.event.repository.private }}
+    needs: build-iphone
+    if: ${{ !github.event.repository.private }}
     runs-on: xcode-27
     timeout-minutes: 90
     strategy:
@@ -55,10 +62,7 @@ jobs:
       matrix:
         device: [iphone, ipad]
         part: [pictures, checks, core, random]
-        include:
-          - { device: mac, part: pictures }
-          - { device: mac, part: checks }
-    steps:
+    steps: &screens
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
@@ -80,3 +84,16 @@ jobs:
           path: build-ui/
           if-no-files-found: ignore
           retention-days: 14
+
+  mac:
+    name: mac ${{ matrix.part }}
+    needs: build-mac
+    if: ${{ !github.event.repository.private }}
+    runs-on: xcode-27
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        device: [mac]
+        part: [pictures, checks]
+    steps: *screens

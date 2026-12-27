@@ -34,27 +34,27 @@ final class PictureTests: ScreenTestCase {
         func shots(_ name: String, _ n: Int) { for i in 1...n { shot("\(name) \(i)"); if i < n { swipeUpInForm() } } }
         let long = textSize == nil ? 1 : 2
 
-        if !split { open("Hosts"); button("Other pages").tap(); shot("Other pages"); button("Logs").tap() }
+        if !split { open("Hosts"); button("Other pages").tap(); shot("Other pages"); item("Logs").tap() }
         open("Hosts"); shots("Hosts", long); openGroup("Production"); shot("Group")
         plus().tap(); shots("New Host", long); moreOptions(); shots("New Host more", 2 * long); close().tap()
         editFirstHost(); shots("Edit Host", 2 * long); close().tap()
-        open("Hosts"); row("192.0.2.44").press(forDuration: 1.2); shot("Host menu"); button("Delete").tap(); shot("Delete question"); button("Cancel").tap()
-        openGroup("Production"); row("Web Server").press(forDuration: 1.2); button("Add SSH Key to Server").tap(); shots("Add Key to Server", long); close().tap()
+        open("Hosts"); row("192.0.2.44").press(forDuration: 1.2); shot("Host menu"); item("Delete").tap(); shot("Delete question"); button("Cancel").tap()
+        openGroup("Production"); row("Web Server").press(forDuration: 1.2); item("Add SSH Key to Server").tap(); shots("Add Key to Server", long); close().tap()
         open("Keychain"); shots("Keychain", long)
         for (item, name) in [("Generate Key", "Generate Key"), ("Paste Key", "Paste Key"), ("New Identity", "New Identity")] {
             plus().tap(); button(item).tap(); shot(name); close().tap()
         }
-        open("Port Forwarding"); shot("Port Forwarding"); row("Database").tap(); shots("Port forward", long)
+        open("Port Forwarding"); shot("Port Forwarding"); row("Database").tap(); shots("Port forward", long); close().tap(); row("Database").tap()
         app.buttons["Dynamic"].firstMatch.tap(); shot("Port forward dynamic"); close().tap()
         open("Snippets"); shot("Snippets"); row("Disk usage").tap(); shot("Snippet"); close().tap()
         open("Known Hosts"); button("Edit").tap(); shot("Known Hosts")
         open("Logs"); shot("Logs")
         open("Connections"); shot("Connections")
-        type("two words", into: "ssh user@hostname -p port"); button("CONNECT").tap(); shot("Quick Connect problem"); button("OK").tap()
+        type("bad!name", into: "ssh user@hostname -p port"); button("CONNECT").tap(); shot("Quick Connect problem"); button("OK").tap()
         if !split { open("Profile"); shots("Profile", long) }
         open("Sync"); shots("Sync", long)
         open("Settings"); shots("Settings", 3 * long)
     }
 
-    private func editFirstHost() { openGroup("Production"); row("Web Server").press(forDuration: 1.2); button("Edit").tap(); _ = app.navigationBars["Edit Host"].waitForExistence(timeout: 5) }
+    private func editFirstHost() { openGroup("Production"); row("Web Server").press(forDuration: 1.2); item("Edit").tap(); _ = app.navigationBars["Edit Host"].waitForExistence(timeout: 5) }
 }

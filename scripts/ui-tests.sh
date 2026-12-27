@@ -16,13 +16,13 @@ READY=$PWD/build-products/products.tar
 
 if [ "$PART" = core ]; then   # before the build, so a problem here shows at once
   PASS=$(openssl rand -hex 12); echo "::add-mask::$PASS"
-  sudo sysadminctl -addUser sshtest -password "$PASS" -shell /bin/bash > /dev/null 2>&1; sudo createhomedir -c -u sshtest > /dev/null 2>&1 || true
+  sudo sysadminctl -addUser sshtest -password "$PASS" -shell /bin/bash > /dev/null 2>&1   # its home folder starts empty, so the file list fits on the screen
   # macOS lets only members of this group sign in with SSH, if the group exists.
   ! dscl . -read /Groups/com.apple.access_ssh > /dev/null 2>&1 || sudo dseditgroup -o edit -a sshtest -t user com.apple.access_ssh
   export TEST_RUNNER_NETSSH_WORK=/private/tmp/netssh-work; mkdir -p -m 777 $TEST_RUNNER_NETSSH_WORK; chmod 777 $TEST_RUNNER_NETSSH_WORK
   D=$(mktemp -d); ssh-keygen -q -t ed25519 -N "" -f "$D/host"; ssh-keygen -q -t ed25519 -N "" -C test -f "$D/client"
   sudo mkdir -p /Users/sshtest/.ssh; sudo cp "$D/client.pub" /Users/sshtest/.ssh/authorized_keys
-  sudo sh -c 'echo "PS1=\"$ \"" > /Users/sshtest/.bashrc; echo ". ~/.bashrc" > /Users/sshtest/.bash_profile; touch /Users/sshtest/.hushlogin'
+  sudo sh -c 'printf "PS1=\"$ \"\nexport LANG=en_US.UTF-8\n" > /Users/sshtest/.bashrc; echo ". ~/.bashrc" > /Users/sshtest/.bash_profile; touch /Users/sshtest/.hushlogin'
   sudo chown -R sshtest:staff /Users/sshtest; sudo chmod 700 /Users/sshtest/.ssh; sudo chmod 600 /Users/sshtest/.ssh/authorized_keys
   printf 'Port 2222\nListenAddress 127.0.0.1\nHostKey %s\nPidFile %s/pid\nPasswordAuthentication yes\nKbdInteractiveAuthentication no\nUsePAM yes\nAllowUsers sshtest\nMaxStartups 100\nAcceptEnv *\nSubsystem sftp internal-sftp\n' "$D/host" "$D" > "$D/config"
   sudo chown root "$D/host"; sudo /usr/sbin/sshd -f "$D/config" -E "$D/log"
@@ -93,12 +93,12 @@ os.makedirs(os.path.join(out, "pictures"), exist_ok=True)
 for t in json.load(open(man)) if os.path.exists(man) else []:
     for a in t["attachments"]:
         name = re.sub(r"_\d+_[0-9A-F-]{36}(?=\.\w+$)", "", a["suggestedHumanReadableName"])
-        ext = os.path.splitext(a["exportedFileName"])[1]; name = os.path.splitext(name)[0]
+        ext = os.path.splitext(a["exportedFileName"])[1]; name = re.sub(r'["/:<>|*?\r\n]', "_", os.path.splitext(name)[0])   # GitHub refuses these in file names
         f = os.path.join(src, a["exportedFileName"])
         if ext == ".txt":
             text = open(f, errors="replace").read()
-            print("== " + name + "\n" + text[:6000]); open(os.path.join(out, name.replace("/", "_") + ".txt"), "a").write(text)
-        elif ext in (".png", ".jpg", ".jpeg", ".heic"): shutil.copy(f, os.path.join(out, "pictures", name.replace("/", "_") + ext))
+            print("== " + name + "\n" + text[:6000]); open(os.path.join(out, name + ".txt"), "a").write(text)
+        elif ext in (".png", ".jpg", ".jpeg", ".heic"): shutil.copy(f, os.path.join(out, "pictures", name + ext))
 shutil.rmtree(src, ignore_errors=True)
 PY
 for f in ~/Library/Logs/DiagnosticReports/NET*SSH*; do [ ! -e "$f" ] || { cp "$f" "$OUT/"; echo "CRASH REPORT: $(basename "$f")"; fail=1; }; done

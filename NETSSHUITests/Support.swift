@@ -86,12 +86,25 @@ class ScreenTestCase: XCTestCase {
             for e in query.allElementsBoundByIndex where e.exists && e.isHittable { return e }
             RunLoop.current.run(until: Date() + 0.2)
         } while Date() < end
-        keep("missing: \(what)")
+        keep("missing: \(what)"); keep(text: app.debugDescription, "screen without \(what)")
         XCTFail("“\(what)” isn't on the screen", file: file, line: line)
         return query.firstMatch
     }
     func button(_ label: String, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
         find(app.buttons.matching(NSPredicate(format: "label == %@", label)), label, file: file, line: line)
+    }
+    /// A choice in an open menu. With large text a menu shows only a part, so it is scrolled.
+    func item(_ label: String, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
+        for _ in 0..<5 {
+            RunLoop.current.run(until: Date() + 0.4)
+            let b = app.buttons.matching(NSPredicate(format: "label == %@", label)).allElementsBoundByIndex
+            if let e = b.first(where: { $0.exists && $0.isHittable }) { return e }
+            guard let seen = app.buttons.matching(NSPredicate(format: "label IN %@", ["Files", "Edit", "Add SSH Key to Server", "Install AI Tools…", "Port Forwarding", "Snippets", "Known Hosts"]))
+                .allElementsBoundByIndex.last(where: { $0.exists && $0.isHittable }) else { continue }
+            let from = seen.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: -220)))
+        }
+        return button(label, file: file, line: line)
     }
     /// A row, button or text whose label contains this.
     func row(_ text: String, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {

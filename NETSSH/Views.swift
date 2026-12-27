@@ -197,6 +197,7 @@ struct HostIcon: View {
         Text(String(host.title.prefix(1)).uppercased()).font(.headline).foregroundStyle(SwiftUI.Color(white: 0.1))
             .frame(width: 36, height: 36).background(Self.colors[Int(u.0 ^ u.7 ^ u.15) % Self.colors.count], in: .rect(cornerRadius: 9))
             .accessibilityHidden(true)
+            .dynamicTypeSize(.large)   // the tile keeps its size, so its letter must too
     }
 }
 
@@ -331,7 +332,7 @@ struct HostsView: View {
     func groupRow(_ g: HostGroup) -> some View {
         NavigationLink { HostsView(group: g, compact: compact) } label: {
             HStack(spacing: 12) {
-                Image(systemName: "folder.fill").foregroundStyle(.white).frame(width: 36, height: 36).background(.blue, in: .rect(cornerRadius: 9)).accessibilityHidden(true)
+                Image(systemName: "folder.fill").foregroundStyle(.white).frame(width: 36, height: 36).background(.blue, in: .rect(cornerRadius: 9)).accessibilityHidden(true).dynamicTypeSize(.large)
                 VStack(alignment: .leading) {
                     Text(g.name)
                     Text(counted(v.hosts(in: g.id).count, "host", "hosts")).font(.caption).foregroundStyle(.secondary)
@@ -653,6 +654,7 @@ struct KeychainView: View {
                         Spacer()
                         Button("Add to Server", systemImage: "arrow.up.to.line") { installKey = k }
                             .buttonStyle(.bordered).controlSize(.small).disabled(v.hosts.isEmpty)
+                            .dynamicTypeSize(...DynamicTypeSize.xLarge).fixedSize()   // larger text would leave no room for the key's name
                     }
                     .glassRow()
                     .contextMenu { Button("Add to Server", systemImage: "arrow.up.to.line") { installKey = k }
@@ -667,6 +669,7 @@ struct KeychainView: View {
                         .swipeActions { Button("Delete") {
                             deleting = PendingDelete(title: "Delete identity “\(i.label)”?") { v.identities.removeAll { $0.id == i.id } }
                         }.tint(.red) }
+                        .glassRow()
                 }
             }
         }
@@ -811,6 +814,7 @@ struct SnippetsView: View {
                     .swipeActions { Button("Delete") {
                         deleting = PendingDelete(title: "Delete snippet “\(s.name)”?") { v.snippets.removeAll { $0.id == s.id } }
                     }.tint(.red) }
+                    .glassRow()
             }
         }
         .overlay { if v.snippets.isEmpty { ContentUnavailableView("Create snippet", systemImage: "curlybraces", description: Text("Save your most used commands as snippets to reuse them in one click.")) } }
@@ -855,7 +859,7 @@ struct ForwardsView: View {
             Section {
                 ForEach(v.forwards) { f in
                     HStack {
-                        Text(String(f.kind.rawValue.prefix(1))).bold().foregroundStyle(.white).frame(width: 30, height: 30).background(.green, in: .rect(cornerRadius: 7))
+                        Text(String(f.kind.rawValue.prefix(1))).bold().foregroundStyle(.white).frame(width: 30, height: 30).background(.green, in: .rect(cornerRadius: 7)).dynamicTypeSize(.large)
                         VStack(alignment: .leading) {
                             Text(f.label.isEmpty ? "\(f.kind.rawValue) Rule" : f.label)
                             Text(f.summary(host: v.host(f.hostID)?.title ?? "?") + (f.isOn ? "" : " (off)")).font(.caption).foregroundStyle(.secondary)
@@ -865,6 +869,7 @@ struct ForwardsView: View {
                     .contentShape(Rectangle())
                     .onTapGesture { editing = f }.accessibilityElement(children: .combine).accessibilityAddTraits(.isButton)
                     .swipeActions { Button("Delete") { deleting = PendingDelete(title: "Delete port forward “\(f.label.isEmpty ? "\(f.kind.rawValue) Rule" : f.label)”?") { v.forwards.removeAll { $0.id == f.id } } }.tint(.red) }
+                    .glassRow()
                 }
             } footer: { if !v.forwards.isEmpty { Text(note) } }
         }
@@ -894,13 +899,13 @@ struct ForwardEditor: View {
                 Text(rule.kind == .local ? "Local port forwarding lets you access a remote server's listening port as though it were local."
                      : rule.kind == .remote ? "Remote port forwarding opens a port on the server and forwards it to an address reachable from this \(Platform.deviceName)."
                      : "Dynamic port forwarding turns NET SSH into a SOCKS proxy.").font(.footnote).foregroundStyle(.secondary)
-                TextField("Label", text: $rule.label)
+                NamedField(name: "Label") { TextField("Label", text: $rule.label, prompt: Text("Optional")) }
                 Picker("Host", selection: $rule.hostID) { Text("Select a host").tag(UUID?.none); ForEach(v.hosts) { Text($0.title).tag(UUID?.some($0.id)) } }
-                TextField(rule.kind == .remote ? "Port on the server" : "Local port", value: $rule.localPort, format: .number.grouping(.never)).keyboardType(.numberPad)
-                TextField("Bind address", text: $rule.bindAddress)
+                NamedField(name: rule.kind == .remote ? "Port on the server" : "Local port") { TextField("Port", value: $rule.localPort, format: .number.grouping(.never)).keyboardType(.numberPad) }
+                NamedField(name: "Bind address") { TextField("Bind address", text: $rule.bindAddress).textInputAutocapitalization(.never).autocorrectionDisabled() }
                 if rule.kind != .dynamic {
-                    TextField("Destination address", text: $rule.destination)
-                    TextField("Destination port", value: $rule.destinationPort, format: .number.grouping(.never)).keyboardType(.numberPad)
+                    NamedField(name: "Destination address") { TextField("Destination address", text: $rule.destination).textInputAutocapitalization(.never).autocorrectionDisabled() }
+                    NamedField(name: "Destination port") { TextField("Destination port", value: $rule.destinationPort, format: .number.grouping(.never)).keyboardType(.numberPad) }
                 }
             }
             .netBG().navigationTitle("Port Forwarding")
@@ -930,6 +935,7 @@ struct KnownHostsView: View {
                     VStack(alignment: .leading) { Text(k.host); Text("\(k.keyType) · \(k.fingerprint)").font(.caption2.monospaced()).foregroundStyle(.secondary) }
                 }
                 .swipeActions { Button("Delete") { askDelete(k) }.tint(.red) }
+                .glassRow()
             }
         }
         .overlay { if v.knownHosts.isEmpty { ContentUnavailableView("Known hosts will appear here", systemImage: "touchid") } }
@@ -952,6 +958,7 @@ struct LogsView: View {
                 Spacer()
                 Text(l.hostTitle).font(.caption)
             }
+            .glassRow()
         }
         .netBG().navigationTitle("Session logs")
     }
@@ -972,6 +979,7 @@ struct ConnectionsView: View {
                     TextField("ssh user@hostname -p port", text: $quick).textInputAutocapitalization(.never).autocorrectionDisabled().onSubmit(go)
                     Button("CONNECT", action: go).font(.caption.bold()).disabled(quick.isEmpty)
                 }
+                .glassRow()
             }
             if !sessions.open.isEmpty {
                 Section("Open sessions") {
@@ -982,6 +990,7 @@ struct ConnectionsView: View {
                                 .foregroundStyle(SwiftUI.Color.primary)
                         }
                         .swipeActions { Button("Close", role: .destructive) { sessions.close(s) } }
+                        .glassRow()
                     }
                 }
             }
@@ -989,7 +998,8 @@ struct ConnectionsView: View {
             if !recent.isEmpty {
                 Section("Recent connections") {
                     ForEach(Array(recent)) { h in
-                        Button { sessions.connect(h) } label: { HStack { HostIcon(host: h); VStack(alignment: .leading) { Text(h.title); Text("ssh \(h.username.isEmpty ? "" : h.username + "@")\(h.hostname) -p \(h.port)").font(.caption).foregroundStyle(.secondary) } }.foregroundStyle(SwiftUI.Color.primary) }
+                        Button { sessions.connect(h) } label: { HStack { HostIcon(host: h); VStack(alignment: .leading) { Text(h.title); Text(verbatim: "ssh \(h.username.isEmpty ? "" : h.username + "@")\(h.hostname) -p \(h.port)").font(.caption).foregroundStyle(.secondary) } }.foregroundStyle(SwiftUI.Color.primary) }
+                            .glassRow()
                     }
                 }
             }

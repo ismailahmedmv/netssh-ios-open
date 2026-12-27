@@ -334,7 +334,7 @@ final class SyncEngine {
         }
         for k in v.knownHosts { out["known/\(k.host.lowercased())"] = ["host": .string(k.host), "keyType": .string(k.keyType), "fingerprint": .string(k.fingerprint)] }
         let st = v.settings
-        out["settings/app"] = ["theme": .string(st.themeName), "fontSize": .num(st.fontSize), "uiStyle": .str(st.uiStyle), "appearance": .str(st.appearance),
+        out["settings/app"] = ["theme": .string(st.themeName), "fontSize": .num(st.fontSize.rounded()), "uiStyle": .str(st.uiStyle), "appearance": .str(st.appearance),
                                "scrollback": .int(Int64(st.scrollback)), "keepAlive": .int(Int64(st.keepAlive)), "emulation": .string(st.emulation),
                                "boldBright": .bool(st.boldBright), "bell": .string(st.bell), "pinchToZoom": .bool(st.pinchToZoom)]
         present.formUnion(out.keys)

@@ -10,41 +10,13 @@ import SwiftTerm
 
 // MARK: - Host key check (trust on first use, then verify)
 
-struct ProbeDone: Error {}
-final class HostKeyProbe: NIOSSHClientServerAuthenticationDelegate, @unchecked Sendable {
-    var type = "", fp = ""
-    func validateHostKey(hostKey: NIOSSHPublicKey, validationCompletePromise: EventLoopPromise<Void>) {
-        (type, fp) = TOFUValidator.fingerprint(hostKey)
-        validationCompletePromise.fail(ProbeDone())
-    }
-    /// Opens a throwaway connection only to read the server's host key (no authentication happens).
-    static func fetch(host: String, port: Int) async throws -> (String, String) {
-        let probe = HostKeyProbe()
-        do {
-            let c = try await SSHClient.connect(host: host, port: port, authenticationMethod: .passwordBased(username: "probe", password: ""),
-                                                hostKeyValidator: .custom(probe), reconnect: .never)
-            try? await c.close()
-        } catch { if probe.fp.isEmpty { throw error } }
-        if probe.fp.isEmpty { throw SSHError.rejected }
-        return (probe.type, probe.fp)
-    }
-}
-
 final class TOFUValidator: NIOSSHClientServerAuthenticationDelegate, @unchecked Sendable {
     let hostID: String
     let ask: (String, String) async -> Bool      // (keyType, fingerprint) -> trust?
     init(hostID: String, ask: @escaping (String, String) async -> Bool) { self.hostID = hostID; self.ask = ask }
 
-    static func fingerprint(_ hostKey: NIOSSHPublicKey) -> (String, String) {
-        let openssh = String(openSSHPublicKey: hostKey)
-        let parts = openssh.split(separator: " ")
-        let type = parts.first.map(String.init) ?? "unknown"
-        let blob = parts.count > 1 ? Data(base64Encoded: String(parts[1])) ?? Data() : Data()
-        return (type, "SHA256:" + Data(SHA256.hash(data: blob)).base64EncodedString().replacingOccurrences(of: "=", with: ""))
-    }
-
     func validateHostKey(hostKey: NIOSSHPublicKey, validationCompletePromise: EventLoopPromise<Void>) {
-        let (type, fp) = TOFUValidator.fingerprint(hostKey)
+        let (type, fp) = HostKeyProbe.fingerprint(hostKey)
         let id = hostID
         Task { @MainActor in
             let vault = Vault.shared
@@ -59,27 +31,6 @@ final class TOFUValidator: NIOSSHClientServerAuthenticationDelegate, @unchecked 
             } else {
                 validationCompletePromise.fail(SSHError.rejected)
             }
-        }
-    }
-}
-
-enum SSHError: LocalizedError {
-    case rejected, hostKeyChanged(String), noCredentials, badKey(String)
-    static func friendly(_ error: Error) -> String {
-        if let e = error as? SSHError { return e.errorDescription ?? "\(e)" }
-        let d = String(describing: error)
-        if d.contains("connectTimeout") || d.contains("timedOut") || d.contains("Timeout") { return "Connection timed out. Check the address and that the server is reachable." }
-        if d.contains("connectionRefused") || d.contains("ECONNREFUSED") || d.contains("errno: 61") || d.contains("errno: 111") { return "Connection refused. Is SSH running on that port?" }
-        if d.contains("NIOConnectionError") || d.contains("resolution") || d.contains("dns") { return "Could not connect to the host. Check the hostname/IP and port." }
-        if d.contains("allAuthenticationOptionsFailed") || d.contains("authentication") { return "Authentication failed. Check the username, password or key." }
-        return error.localizedDescription
-    }
-    var errorDescription: String? {
-        switch self {
-        case .rejected: return "Host key was not trusted."
-        case .hostKeyChanged(let fp): return "WARNING: the host key has CHANGED (\(fp)). Remove it from Known Hosts only if you trust this change."
-        case .noCredentials: return "No password or key set for this host."
-        case .badKey(let m): return "Could not read private key: \(m)"
         }
     }
 }
@@ -105,7 +56,8 @@ final class TerminalSession: NSObject, ObservableObject, Identifiable, TerminalV
     @Published var signInLink: URL?
     /// A command typed into the shell once it is ready, e.g. `claude` from "Open With".
     var startupCommand: String?
-    private var outputTail = ""
+    private var outputTail: [UInt8] = []
+    private var scanWaiting = false
     private var dismissedLinks: Set<String> = []
     private var hostKeyContinuation: CheckedContinuation<Bool, Never>?
 
@@ -142,9 +94,20 @@ final class TerminalSession: NSObject, ObservableObject, Identifiable, TerminalV
         applyAppearance()
     }
 
+    /// The text size while two fingers change it. nil: the size from Settings.
+    var zoomSize: Double?
+    private var fontSize: CGFloat?
+    func zoom(to size: Double) {
+        guard size != zoomSize else { return }
+        zoomSize = size
+        applyAppearance()
+    }
+
     func applyAppearance() {
         let s = Vault.shared.settings
-        terminalView.font = UIFont.monospacedSystemFont(ofSize: CGFloat(s.fontSize), weight: .regular)
+        let size = CGFloat(zoomSize ?? s.fontSize)
+        // Only when it changes: a new font makes the terminal measure everything again and drops the selection.
+        if fontSize != size { fontSize = size; terminalView.font = UIFont.monospacedSystemFont(ofSize: size, weight: .regular) }
         let theme = TerminalTheme.named(s.themeName)
         terminalView.isOpaque = false   // SwiftTerm clears the context each draw; an opaque view turns that into black
         terminalView.nativeBackgroundColor = theme.background
@@ -171,13 +134,7 @@ final class TerminalSession: NSObject, ObservableObject, Identifiable, TerminalV
         let identity = vault.identity(host.identityID)
         let user = !host.username.isEmpty ? host.username : (identity?.username ?? "root")
         if let key = vault.key(host.keyID ?? identity?.keyID), let pem = Secrets.get(key.secretAccount) {
-            let pp = Secrets.get(key.passphraseAccount).map { Data($0.utf8) }
-            do {
-                switch key.type {
-                case "RSA": return .rsa(username: user, privateKey: try Insecure.RSA.PrivateKey(sshRsa: pem, decryptionKey: pp))
-                default: return .ed25519(username: user, privateKey: try Curve25519.Signing.PrivateKey(sshEd25519: pem, decryptionKey: pp))
-                }
-            } catch { throw SSHError.badKey(error.localizedDescription) }
+            do { return try KeyTools.read(pem, passphrase: Secrets.get(key.passphraseAccount)).auth(user) } catch { throw SSHError.badKey(error.localizedDescription) }
         }
         if let pw = Secrets.get(host.passwordAccount) ?? identity.flatMap({ Secrets.get($0.passwordAccount) }) {
             return .passwordBased(username: user, password: pw)
@@ -204,11 +161,11 @@ final class TerminalSession: NSObject, ObservableObject, Identifiable, TerminalV
 
     /// Asks about an unknown host before connecting to it. Citadel gives a login 10 seconds in total,
     /// so asking during the connection would time out while the user reads the fingerprint.
-    private func confirmHostKey(_ hostname: String, _ port: Int) async throws {
+    private func confirmHostKey(_ hostname: String, _ port: Int, through jump: SSHClient? = nil) async throws {
         let hid = "\(hostname):\(port)"
         if Vault.shared.knownHosts.contains(where: { $0.host == hid }) { return }
         say("Checking host key of \(hostname)")
-        let (type, fp) = try await HostKeyProbe.fetch(host: hostname, port: port)
+        let (type, fp) = try await HostKeyProbe.fetch(host: hostname, port: port, through: jump)
         guard await askHostKey(hostname, type, fp) else { throw SSHError.rejected }
         Vault.shared.knownHosts.append(KnownHost(host: hid, keyType: type, fingerprint: fp))
         say("Host key saved (\(fp))")
@@ -223,15 +180,17 @@ final class TerminalSession: NSObject, ObservableObject, Identifiable, TerminalV
             }
             var target = host
             var client: SSHClient
+            if host.jumpHostID != nil, Vault.shared.host(host.jumpHostID) == nil { throw SSHError.jumpHostGone }   // never connect around it
             if let jump = Vault.shared.host(host.jumpHostID) {
                 try await confirmHostKey(jump.hostname, jump.port)
                 say("Connecting via jump host \(jump.title)")
-                let jumpSession = TerminalSession(host: jump)
                 let jc = try await SSHClient.connect(host: jump.hostname, port: jump.port,
-                                                     authenticationMethod: try jumpSession.authMethod(),
+                                                     authenticationMethod: try Self.authMethod(for: jump),
                                                      hostKeyValidator: .custom(TOFUValidator(hostID: "\(jump.hostname):\(jump.port)") { _, _ in false }),   // already asked above
                                                      reconnect: .never)
                 jumpClient = jc
+                if closed { closeClients(); return }
+                try await confirmHostKey(target.hostname, target.port, through: jc)
                 if closed { closeClients(); return }
                 client = try await jc.jump(to: SSHClientSettings(host: target.hostname, port: target.port,
                                                                  authenticationMethod: { auth }, hostKeyValidator: .custom(validator)))
@@ -358,6 +317,7 @@ final class TerminalSession: NSObject, ObservableObject, Identifiable, TerminalV
     private func finish(_ msg: String) {
         if connected {
             Vault.shared.logs.insert(SessionLog(hostTitle: host.title, user: host.username, duration: Date().timeIntervalSince(started)), at: 0)
+            if Vault.shared.logs.count > 500 { Vault.shared.logs.removeLast(Vault.shared.logs.count - 500) }   // they are saved with every change
         }
         connected = false
         writer = nil
@@ -369,19 +329,29 @@ final class TerminalSession: NSObject, ObservableObject, Identifiable, TerminalV
 
     /// Keeps the last few KB of output and looks for an AI tool's sign-in link in it.
     private func scanForSignIn(_ bytes: [UInt8]) {
-        let chunk = String(decoding: bytes, as: UTF8.self)
-        outputTail += chunk
-        if outputTail.count > 8000 { outputTail = String(outputTail.suffix(6000)) }
-        // Only scan when a URL just arrived or is still being printed (a long link can span chunks).
-        guard chunk.contains("https://") || outputTail.suffix(1200).contains("https://") else { return }
-        let link = SignInLinkScanner.find(in: outputTail, columns: terminalView.terminalDimensions.cols)
+        outputTail += bytes.suffix(8000)
+        if outputTail.count > 16_000 { outputTail.removeFirst(outputTail.count - 8000) }
+        // A few times a second is enough. Looking at every piece made a lot of output slow.
+        guard !scanWaiting else { return }
+        scanWaiting = true
+        Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(300))
+            self?.scanWaiting = false
+            self?.lookForSignIn()
+        }
+    }
+
+    private func lookForSignIn() {
+        let text = String(decoding: outputTail, as: UTF8.self)
+        guard text.contains("https://") else { return }
+        let link = SignInLinkScanner.find(in: text, columns: terminalView.terminalDimensions.cols)
         if let link, link != signInLink, !dismissedLinks.contains(link.absoluteString) { signInLink = link }
     }
 
     func dismissSignInLink() {
         if let l = signInLink { dismissedLinks.insert(l.absoluteString) }
         signInLink = nil
-        outputTail = ""
+        outputTail = []
     }
 
     func disconnect() {
@@ -505,20 +475,6 @@ final class Sessions: ObservableObject {
         s.disconnect()
         open.removeAll { $0.id == s.id }
         if active?.id == s.id { active = nil }
-    }
-
-    /// Parses "ssh user@host -p 2222" or "user@host:port" or "host"
-    func quickConnect(_ text: String) -> Host? {
-        var t = text.trimmingCharacters(in: .whitespaces)
-        if t.hasPrefix("ssh ") { t.removeFirst(4) }
-        var port = 22
-        var parts = t.split(separator: " ").map(String.init)
-        if let i = parts.firstIndex(of: "-p"), i + 1 < parts.count { port = Int(parts[i + 1]) ?? 22; parts.removeSubrange(i...i + 1) }
-        guard var target = parts.first, !target.isEmpty else { return nil }
-        var user = ""
-        if let at = target.firstIndex(of: "@") { user = String(target[..<at]); target = String(target[target.index(after: at)...]) }
-        if let c = target.lastIndex(of: ":"), let p = Int(target[target.index(after: c)...]) { port = p; target = String(target[..<c]) }
-        return Host(label: target, hostname: target, port: port, username: user)
     }
 }
 

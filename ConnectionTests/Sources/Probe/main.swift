@@ -3,9 +3,12 @@ import Crypto
 import Foundation
 
 // Probe charset <name> encode|decode            translates stdin to stdout
+// Probe address                                 reads one address per line from stdin and prints "user|host|port" or "none"
+// Probe key <file> [passphrase]                 prints the public key line of a private key
 // Probe connect <port> <key file> <jump port or 0> <keep-alive seconds or 0>
 //   Then one command per line on stdin: "start Local 127.0.0.1 8080 127.0.0.1 80" (address "-" = empty), "stop <n>",
-//   "reopen <n>", "exec <command>", "quit". Every command is answered with one line. "closed" is printed when the connection ends.
+//   "reopen <n>", "exec <command>", "hostkey <port>" (through this
+//   connection), "quit". Every command is answered with one line. "closed" is printed when the connection ends.
 setvbuf(stdout, nil, _IOLBF, 0)
 let args = CommandLine.arguments
 
@@ -14,6 +17,18 @@ if args[1] == "charset" {
     let charset = HostCharset(args[2])
     let output = args[3] == "encode" ? charset?.encode(input) : charset?.decode(input)
     FileHandle.standardOutput.write(Data(output ?? input))
+    exit(0)
+}
+
+if args[1] == "address" {
+    while let line = readLine() {
+        if let a = HostAddress.parse(line), HostAddress.problem(host: a.host, port: a.port) == nil { print("\(a.user)|\(a.host)|\(a.port)") } else { print("none") }
+    }
+    exit(0)
+}
+if args[1] == "key" {
+    do { print(try KeyTools.read(try String(contentsOfFile: args[2], encoding: .utf8), passphrase: args.count > 3 ? args[3] : nil).publicLine) }
+    catch { print("error \(error.localizedDescription)") }
     exit(0)
 }
 
@@ -56,6 +71,7 @@ while let line = readLine() {
             print("ok \(running.count - 1)")
         case "stop": await running[Int(w[1])!]?.stop(); print("ok")
         case "reopen": try await running[Int(w[1])!]?.reopen(); print("ok")
+        case "hostkey": print("ok \(try await HostKeyProbe.fetch(host: "127.0.0.1", port: Int(w[1])!, through: client).1)")
         case "exec": // The test server's debug lines arrive as error output, so only the last line counts.
             let out = String(buffer: try await client.executeCommand(w.dropFirst().joined(separator: " "), mergeStreams: true))
             print("ok \(out.split(whereSeparator: \.isNewline).last ?? "")")

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests connecting, Port Forwarding, Keep Alive and Charset against a real OpenSSH server, on a Mac or Linux (about a minute).
+"""Tests connecting, Port Forwarding, keys, Keep Alive and Charset against a real OpenSSH server, on a Mac or Linux (about a minute).
 
     python3 ConnectionTests/test.py [path of a built Probe]
 
@@ -294,6 +294,36 @@ def test_charset():
     check("Charset utf-8: unchanged", run("utf-8", "encode", "é日".encode()) == "é日".encode() == run("utf-8", "decode", "é日".encode()))
 
 
+def test_addresses():
+    cases = {"ssh admin@192.0.2.1": "admin|192.0.2.1|22", "admin@192.0.2.1:2222": "admin|192.0.2.1|2222", "ssh -p 2222 a@b.example": "a|b.example|2222",
+             "ssh a@b.example -p2222": "a|b.example|2222", "ssh -i ~/.ssh/key a@b.example": "a|b.example|22", "ssh -vA -l bob b.example uptime": "bob|b.example|22",
+             "2001:db8::1": "|2001:db8::1|22", "a@[2001:db8::1]:2200": "a|2001:db8::1|2200", "ssh://a@b.example:2200/": "a|b.example|2200",
+             "SSH b.example": "|b.example|22", "a@b@c.example": "a@b|c.example|22", "192.0.2.1 -p 70000": "none", "192.0.2.1:0": "none", "b.example:x": "none",
+             "ssh": "none", "-p": "none", "a@": "none", "b example;rm": "|b|22", "b;rm": "none"}
+    got = subprocess.run([PROBE, "address"], input="\n".join(cases) + "\n", capture_output=True, text=True).stdout.splitlines()
+    for (text, want), g in zip(cases.items(), got): check(f"Address: {text}", g == want, g)
+    check("Address: every line answered", len(got) == len(cases))
+
+
+def test_keys():
+    def read(*a): return subprocess.run([PROBE, "key", *a], capture_output=True, text=True).stdout.strip()
+    for name, make, passphrase, works in (("ED25519", ["ed25519"], "", True), ("ED25519 with a passphrase", ["ed25519"], "open sesame", True), ("RSA", ["rsa", "-b", "2048"], "", True),
+                                          ("RSA with a passphrase", ["rsa", "-b", "2048"], "open sesame", True), ("ECDSA", ["ecdsa"], "", False), ("RSA in PEM", ["rsa", "-b", "2048", "-m", "PEM"], "", False)):
+        f = f"{work}/k-{name.replace(' ', '-')}"
+        subprocess.run(["ssh-keygen", "-q", "-t", *make, "-N", passphrase, "-C", "", "-f", f], check=True)
+        got = read(f, *([passphrase] if passphrase else []))
+        check(f"Key: {name}", got == open(f + ".pub").read().strip() if works else got.startswith("error This key"), got)
+        if passphrase: check(f"Key: {name}, wrong", read(f, "nope").startswith("error This key can't be read. Check the passphrase"))
+
+
+def test_host_key_through_jump():
+    jump, target = Sshd(), Sshd(); p = Probe(jump)
+    want = subprocess.run(["ssh-keygen", "-lf", f"{work}/host{target.port}.pub"], capture_output=True, text=True).stdout.split()[1]
+    began = time.time(); r = p.do(f"hostkey {target.port}"); check("Reads a host key through a jump host", r == f"ok {want}" and time.time() - began < 5, r)
+    r = p.do("exec echo hi"); check("The jump host stays connected after that", r == "ok hi", r)
+    r = p.do(f"hostkey {free_port()}"); check("A target that can't be reached gives an error", r is not None and r.startswith("error"), r); p.quit(); jump.stop(); target.stop()
+
+
 HELLO, DIGEST, SEND, ECHO = map(service, (hello_first, digest_after_eof, send_big, echo))
 if len(sys.argv) > 1: PROBE = os.path.abspath(sys.argv[1])
 else:
@@ -307,7 +337,8 @@ servers = []
 def sshd(): servers.append(Sshd()); return servers[-1]
 jobs = [lambda: test_local(sshd()), lambda: test_local(sshd(), sshd()), lambda: test_remote(sshd()), lambda: test_dynamic(sshd()),
         lambda: test_keep_alive(sshd()), lambda: test_keep_alive(sshd(), sshd()),
-        lambda: test_keep_alive_off(sshd()), test_charset, test_handshake_sizes]
+        lambda: test_keep_alive_off(sshd()), test_charset, test_handshake_sizes,
+        test_addresses, test_keys, test_host_key_through_jump]
 def guarded(job):
     try: job()
     except Exception as e: import traceback; traceback.print_exc(); failures.append(repr(e))

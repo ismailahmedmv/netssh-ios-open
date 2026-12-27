@@ -85,16 +85,18 @@ struct Wallpaper: View {
 struct NetBG: ViewModifier {
     @ObservedObject var v = Vault.shared
     func body(content: Content) -> some View {
-        if (v.settings.uiStyle ?? "iOS 27") == "Liquid Glass" {
-            if #available(iOS 18.0, *) { content.scrollContentBackground(.hidden).containerBackground(for: .navigation) { Wallpaper() } }
-            else { content.scrollContentBackground(.hidden).background(Wallpaper()) }
-        } else { content }
+        // No if/else around `content`: that would make it a new screen when the style changes, and lose its place and what is typed.
+        let glass = (v.settings.uiStyle ?? "iOS 27") == "Liquid Glass"
+        if #available(iOS 18.0, *) {
+            content.scrollContentBackground(glass ? .hidden : .automatic)
+                .containerBackground(for: .navigation) { if glass { Wallpaper() } else { SwiftUI.Color(uiColor: .systemGroupedBackground) } }
+        } else { content.scrollContentBackground(glass ? .hidden : .automatic).background { if glass { Wallpaper() } } }
     }
 }
 extension View {
     func netBG() -> some View { modifier(NetBG()) }
-    @ViewBuilder func glassRow() -> some View {
-        if (Vault.shared.settings.uiStyle ?? "iOS 27") == "Liquid Glass" { self.listRowBackground(Rectangle().fill(.ultraThinMaterial)) } else { self }
+    func glassRow() -> some View {
+        listRowBackground((Vault.shared.settings.uiStyle ?? "iOS 27") == "Liquid Glass" ? Rectangle().fill(.ultraThinMaterial) : nil)
     }
 }
 func preferredScheme(_ s: AppSettings) -> ColorScheme? { switch s.appearance ?? "System" { case "Light": return .light; case "Dark": return .dark; default: return nil } }
@@ -124,10 +126,14 @@ struct RootView: View {
     @State var tab = 0
     @State var newHost: Host?
     @State var compactSettings = false
+    /// The session in the full-screen cover, kept while the cover slides away.
+    @State var shown: TerminalSession?
+    /// Never on iPhone: a large one is "regular" when turned sideways, and changing the layout then would close open forms.
+    var split: Bool { sizeClass == .regular && (Platform.isMac || UIDevice.current.userInterfaceIdiom != .phone) }
 
     var body: some View {
         Group {
-            if sizeClass == .regular {
+            if split {
                 // iPad full screen / wide split, and Mac: sidebar + detail, terminal shown inline.
                 SplitRootView(selection: $selection)
             } else {
@@ -137,7 +143,11 @@ struct RootView: View {
                     NavigationStack { ConnectionsView() }.tabItem { Label("Connections", systemImage: "terminal") }.tag(1)
                     NavigationStack { ProfileView() }.tabItem { Label("Profile", systemImage: "person.crop.circle") }.tag(2)
                 }
-                .fullScreenCover(item: $sessions.active) { s in TerminalScreen(session: s) }
+                // One cover for all sessions, so going to another one doesn't slide the terminal down and up again.
+                .fullScreenCover(isPresented: Binding(get: { sessions.active != nil }, set: { if !$0 { sessions.active = nil } }), onDismiss: { shown = nil }) {
+                    if let s = sessions.active ?? shown { TerminalScreen(session: s).id(s.id) }
+                }
+                .onChange(of: sessions.active?.id, initial: true) { _, _ in if let s = sessions.active { shown = s } }
             }
         }
         .syncDeleteQuestion()
@@ -150,7 +160,7 @@ struct RootView: View {
         .onChange(of: selection) { _, sel in
             if case .session(let id)? = sel {
                 if sessions.active?.id != id { sessions.active = sessions.open.first { $0.id == id } }
-            } else if sizeClass == .regular, sessions.active != nil {
+            } else if split, sessions.active != nil {
                 sessions.active = nil   // the session keeps running; it just isn't on screen
             }
         }
@@ -158,13 +168,13 @@ struct RootView: View {
             if case .session(let id)? = selection, !ids.contains(id) { selection = .connections }
         }
         .onReceive(NotificationCenter.default.publisher(for: .netNewHost)) { _ in
-            if sessions.active == nil || sizeClass == .regular { newHost = Host() }
+            if sessions.active == nil || split { newHost = Host() }
         }
         .onReceive(NotificationCenter.default.publisher(for: .netQuickConnect)) { _ in
-            if sizeClass == .regular { selection = .connections } else { sessions.active = nil; tab = 1 }
+            if split { selection = .connections } else { sessions.active = nil; tab = 1 }
         }
         .onReceive(NotificationCenter.default.publisher(for: .netShowSettings)) { _ in
-            if sizeClass == .regular { selection = .settings } else if sessions.active == nil { compactSettings = true }
+            if split { selection = .settings } else if sessions.active == nil { compactSettings = true }
         }
         .sheet(item: $newHost) { h in HostEditor(host: h).macSheetSize() }
         .sheet(isPresented: $compactSettings) {
@@ -221,6 +231,7 @@ struct HostsView: View {
     @State var deleting: PendingDelete?
     @State var aiToolsFor: Host?
     @State var aiFolder: AIFolderRequest?
+    @State var imported: String?
 
     var filtered: [Host] {
         let h = v.hosts.filter { search.isEmpty || $0.title.localizedCaseInsensitiveContains(search) || $0.hostname.localizedCaseInsensitiveContains(search) || $0.tags.contains { $0.localizedCaseInsensitiveContains(search) } }
@@ -232,7 +243,7 @@ struct HostsView: View {
             if !v.groups.isEmpty {
                 Section("Groups") {
                     ForEach(v.groups) { g in
-                        Label("\(g.name)  ·  \(v.hosts.filter { $0.groupID == g.id }.count) hosts", systemImage: "folder.fill")
+                        Label("\(g.name)  ·  \(counted(v.hosts.filter { $0.groupID == g.id }.count, "host", "hosts"))", systemImage: "folder.fill")
                             .swipeActions { Button("Delete") { askDelete(g) }.tint(.red) }
                     }
                 }
@@ -315,8 +326,13 @@ struct HostsView: View {
         .fileImporter(isPresented: $importing, allowedContentTypes: [.data, .text, .plainText]) { r in
             guard let url = try? r.get(), url.startAccessingSecurityScopedResource() else { return }
             defer { url.stopAccessingSecurityScopedResource() }
-            if let text = try? String(contentsOf: url, encoding: .utf8) { v.hosts += SSHConfigImporter.parse(text) }
+            guard let text = try? String(contentsOf: url, encoding: .utf8) else { imported = "This file can't be read."; return }
+            let found = SSHConfigImporter.parse(text)
+            let new = found.filter { f in !v.hosts.contains { $0.label == f.label && $0.hostname == f.hostname && $0.port == f.port && $0.username == f.username } }
+            v.hosts += new
+            imported = found.isEmpty ? "No hosts were found in this file." : new.isEmpty ? "All hosts in this file are here already." : "\(counted(new.count, "host", "hosts")) added."
         }
+        .alert("Import Hosts", isPresented: Binding(get: { imported != nil }, set: { if !$0 { imported = nil } })) { Button("OK") {} } message: { Text(imported ?? "") }
     }
     func askDelete(_ h: Host) {
         deleting = PendingDelete(title: "Delete host “\(h.title)”?", message: "Its saved password is removed too. This can't be undone.") {
@@ -348,10 +364,12 @@ enum SSHConfigImporter {
             switch p[0].lowercased() {
             case "host":
                 if let c = cur, !c.hostname.isEmpty { out.append(c) }
-                cur = p[1].contains("*") ? nil : Host(label: p[1], hostname: p[1])
+                // "Host web www": the first name is the label. Patterns are rules for other hosts, not hosts.
+                let name = p[1].split(whereSeparator: \.isWhitespace).map(String.init).first { !$0.contains(where: "*?!".contains) }
+                cur = name.map { Host(label: $0, hostname: $0) }
             case "hostname": cur?.hostname = p[1]
             case "user": cur?.username = p[1]
-            case "port": cur?.port = Int(p[1]) ?? 22
+            case "port": cur?.port = Int(p[1]).flatMap { (1...65535).contains($0) ? $0 : nil } ?? 22
             default: break
             }
         }
@@ -373,6 +391,8 @@ struct HostEditor: View {
     @State var auth: Auth = .password
     @State var keySheet: KeySheet?
     @State var installKey = false
+    /// Called with the saved host when the form is saved, not when it is cancelled.
+    var saved: (Host) -> Void = { _ in }
     enum Auth: Hashable { case password, key }
     enum KeySheet: Identifiable { case generate, paste; var id: Int { hashValue } }
     enum F: Hashable { case label, host, user, pass }
@@ -484,17 +504,14 @@ struct HostEditor: View {
         }
     }
     @State var keysBefore: Set<UUID> = []
-    func save() { if commit() { dismiss() } }
+    func save() { if commit() { saved(host); dismiss() } }
     /// Checks and stores the host without closing the form. Returns false when a field is invalid.
     @discardableResult func commit() -> Bool {
         host.hostname = host.hostname.trimmingCharacters(in: .whitespacesAndNewlines)
         host.username = host.username.trimmingCharacters(in: .whitespacesAndNewlines)
         host.label = host.label.trimmingCharacters(in: .whitespacesAndNewlines)
-        let ok = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: ".-_:[]%"))
-        if host.hostname.isEmpty || host.hostname.unicodeScalars.contains(where: { !ok.contains($0) }) {
-            invalid = "\"\(host.hostname)\" is not a valid IP address or hostname."; return false
-        }
-        if !(1...65535).contains(host.port) { invalid = "Port must be between 1 and 65535."; return false }
+        if let problem = HostAddress.problem(host: host.hostname, port: host.port) { invalid = problem; return false }
+        if !newEnvKey.isEmpty { host.env[newEnvKey] = newEnvVal; newEnvKey = ""; newEnvVal = "" }   // typed, but Add wasn't tapped
         host.tags = tags.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
         // Password mode signs in with the password only. Key mode keeps any saved password, which
         // "Add Key to Server" can use for its one password sign-in.
@@ -528,7 +545,7 @@ struct KeychainView: View {
                     }
                     .glassRow()
                     .contextMenu { Button("Add to Server", systemImage: "arrow.up.to.line") { installKey = k }
-                                   Button("Copy public key") { UIPasteboard.general.string = k.publicKey } }
+                                   Button("Copy public key") { UIPasteboard.general.string = k.publicLine } }
                     .swipeActions { Button("Delete") { askDelete(k) }.tint(.red)
                                     Button("Add to Server") { installKey = k }.tint(.green) }
                 }
@@ -569,28 +586,6 @@ struct KeychainView: View {
         deleting = PendingDelete(title: "Delete key “\(k.label)”?", message: used + "The private key is removed from this \(Platform.deviceName) and can't be recovered.") {
             v.keys.removeAll { $0.id == k.id }
         }
-    }
-}
-
-enum KeyTools {
-    static func sshString(_ s: String) -> Data { var d = Data(); d.append(u32(UInt32(s.utf8.count))); d.append(Data(s.utf8)); return d }
-    static func sshData(_ b: Data) -> Data { var d = Data(); d.append(u32(UInt32(b.count))); d.append(b); return d }
-    static func u32(_ v: UInt32) -> Data { withUnsafeBytes(of: v.bigEndian) { Data($0) } }
-
-    /// Generates an unencrypted OpenSSH ED25519 private key + public key line.
-    static func generateEd25519(comment: String) -> (privatePEM: String, publicLine: String) {
-        let key = Curve25519.Signing.PrivateKey()
-        let pub = key.publicKey.rawRepresentation
-        let pubBlob = sshString("ssh-ed25519") + sshData(pub)
-        let check = UInt32.random(in: 0...UInt32.max)
-        var priv = u32(check) + u32(check) + sshString("ssh-ed25519") + sshData(pub) + sshData(key.rawRepresentation + pub) + sshString(comment)
-        var pad: UInt8 = 1
-        while priv.count % 8 != 0 { priv.append(pad); pad += 1 }
-        var body = Data("openssh-key-v1".utf8); body.append(0)
-        body += sshString("none") + sshString("none") + sshString("") + u32(1) + sshData(pubBlob) + sshData(priv)
-        let b64 = body.base64EncodedString(options: [.lineLength64Characters, .endLineWithLineFeed])
-        let pem = "-----BEGIN OPENSSH PRIVATE KEY-----\n\(b64)\n-----END OPENSSH PRIVATE KEY-----\n"
-        return (pem, "ssh-ed25519 \(pubBlob.base64EncodedString()) \(comment)")
     }
 }
 
@@ -656,14 +651,9 @@ struct PasteKeyView: View {
         }
     }
     func save() {
-        let pp = passphrase.isEmpty ? nil : Data(passphrase.utf8)
-        var type = "ED25519"; var pub = ""
-        if let k = try? Curve25519.Signing.PrivateKey(sshEd25519: pem, decryptionKey: pp) {
-            pub = "ssh-ed25519 " + (KeyTools.sshString("ssh-ed25519") + KeyTools.sshData(k.publicKey.rawRepresentation)).base64EncodedString()
-        } else if (try? Insecure.RSA.PrivateKey(sshRsa: pem, decryptionKey: pp)) != nil {
-            type = "RSA"
-        } else { error = "Unsupported or invalid key (ED25519 and RSA OpenSSH keys are supported)."; return }
-        let k = SSHKey(label: label.isEmpty ? type : label, type: type, publicKey: pub)
+        let read: KeyTools.Private
+        do { read = try KeyTools.read(pem, passphrase: passphrase) } catch { self.error = error.localizedDescription; return }
+        let k = SSHKey(label: label.isEmpty ? read.type : label, type: read.type, publicKey: read.publicLine)
         guard Secrets.set(pem, for: k.secretAccount) else { error = "Could not save the key to the Keychain."; return }
         Secrets.set(passphrase, for: k.passphraseAccount)
         v.keys.append(k); dismiss()
@@ -702,7 +692,8 @@ struct SnippetsView: View {
         List {
             ForEach(v.snippets) { s in
                 VStack(alignment: .leading) { Text(s.name); Text(s.script).font(.system(.caption, design: .monospaced)).foregroundStyle(.secondary).lineLimit(1) }
-                    .onTapGesture { editing = s }
+                    .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())   // the whole row, not only the text
+                    .onTapGesture { editing = s }.accessibilityAddTraits(.isButton)
                     .swipeActions { Button("Delete") {
                         deleting = PendingDelete(title: "Delete snippet “\(s.name)”?") { v.snippets.removeAll { $0.id == s.id } }
                     }.tint(.red) }
@@ -755,8 +746,10 @@ struct ForwardsView: View {
                             Text(f.label.isEmpty ? "\(f.kind.rawValue) Rule" : f.label)
                             Text(f.summary(host: v.host(f.hostID)?.title ?? "?") + (f.isOn ? "" : " (off)")).font(.caption).foregroundStyle(.secondary)
                         }
+                        Spacer(minLength: 0)
                     }
-                    .onTapGesture { editing = f }
+                    .contentShape(Rectangle())
+                    .onTapGesture { editing = f }.accessibilityElement(children: .combine).accessibilityAddTraits(.isButton)
                     .swipeActions { Button("Delete") { deleting = PendingDelete(title: "Delete port forward “\(f.label.isEmpty ? "\(f.kind.rawValue) Rule" : f.label)”?") { v.forwards.removeAll { $0.id == f.id } } }.tint(.red) }
                 }
             } footer: { if !v.forwards.isEmpty { Text(note) } }
@@ -785,7 +778,7 @@ struct ForwardEditor: View {
             Form {
                 Picker("Type", selection: $rule.kind) { ForEach(ForwardKind.allCases, id: \.self) { Text($0.rawValue) } }.pickerStyle(.segmented)
                 Text(rule.kind == .local ? "Local port forwarding lets you access a remote server's listening port as though it were local."
-                     : rule.kind == .remote ? "Remote port forwarding opens a port on the server and forwards it to an address reachable from this iPhone."
+                     : rule.kind == .remote ? "Remote port forwarding opens a port on the server and forwards it to an address reachable from this \(Platform.deviceName)."
                      : "Dynamic port forwarding turns NET SSH into a SOCKS proxy.").font(.footnote).foregroundStyle(.secondary)
                 TextField("Label", text: $rule.label)
                 Picker("Host", selection: $rule.hostID) { Text("Select a host").tag(UUID?.none); ForEach(v.hosts) { Text($0.title).tag(UUID?.some($0.id)) } }
@@ -856,6 +849,9 @@ struct ConnectionsView: View {
     @EnvironmentObject var v: Vault
     @EnvironmentObject var sessions: Sessions
     @State var quick = ""
+    @State var invalid: String?
+    @State var newHost: Host?
+    @State var connectNext: Host?
     var body: some View {
         List {
             Section {
@@ -884,15 +880,21 @@ struct ConnectionsView: View {
                 }
             }
         }
+        .alert("Quick Connect", isPresented: Binding(get: { invalid != nil }, set: { if !$0 { invalid = nil } })) { Button("OK") {} } message: { Text(invalid ?? "") }
+        // Connects once the form is gone, because the terminal can't open on top of a sheet.
+        .sheet(item: $newHost, onDismiss: { if let h = connectNext { connectNext = nil; sessions.connect(h) } }) { h in
+            HostEditor(host: h, saved: { connectNext = $0; quick = "" }).macSheetSize()
+        }
         .netBG().navigationTitle("Connections")
         .navigationBarTitleDisplayMode(.inline)
     }
     func go() {
-        guard let h = sessions.quickConnect(quick) else { return }
+        guard let a = HostAddress.parse(quick) else { invalid = "Type an address, for example user@192.0.2.1 or user@example.com -p 2222."; return }
+        if let problem = HostAddress.problem(host: a.host, port: a.port) { invalid = problem; return }
+        let h = Host(label: a.host, hostname: a.host, port: a.port, username: a.user)
         // A typed username must match, so "ssh root@host" doesn't log in as the saved host's other user.
-        if let existing = v.hosts.first(where: { $0.hostname == h.hostname && $0.port == h.port && (h.username.isEmpty || $0.username == h.username) }) { sessions.connect(existing) }
-        else { v.hosts.append(h); sessions.connect(h) }
-        quick = ""
+        if let existing = v.hosts.first(where: { $0.hostname == h.hostname && $0.port == h.port && (h.username.isEmpty || $0.username == h.username) }) { sessions.connect(existing); quick = "" }
+        else { newHost = h }   // a new server needs a password or a key first
     }
 }
 
@@ -926,6 +928,7 @@ struct TerminalScreen: View {
     @Environment(\.scenePhase) var phase
     @State var installKey = false
     @State var keyAdded = false
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
 
     var bg: SwiftUI.Color { SwiftUI.Color(uiColor: TerminalTheme.named(v.settings.themeName).background) }
 
@@ -940,8 +943,14 @@ struct TerminalScreen: View {
                     .gesture(MagnificationGesture().onChanged { m in
                         guard v.settings.pinchToZoom else { return }
                         if zoomBase == nil { zoomBase = v.settings.fontSize }
-                        v.settings.fontSize = min(21, max(4, (zoomBase ?? 13) * m)); session.applyAppearance()
-                    }.onEnded { _ in zoomBase = nil })
+                        // Saved only at the end: saving writes the whole vault and starts a sync.
+                        session.zoom(to: min(21, max(4, ((zoomBase ?? 13) * m).rounded())))
+                    }.onEnded { _ in
+                        zoomBase = nil
+                        if let size = session.zoomSize, size != v.settings.fontSize { v.settings.fontSize = size }
+                        session.zoomSize = nil
+                        sessions.open.forEach { $0.applyAppearance() }
+                    })
                 if !session.connected && session.pendingHostKey == nil {
                     VStack(alignment: .leading, spacing: 4) {
                         ForEach(session.log, id: \.self) { Text("• " + $0).font(.caption.monospaced()) }
@@ -952,7 +961,7 @@ struct TerminalScreen: View {
                     }.foregroundStyle(.white).padding().background(.ultraThinMaterial, in: .rect(cornerRadius: 12)).padding()
                 }
                 VStack { Spacer(); SignInBanner(session: session) }
-                    .animation(.spring(duration: 0.3), value: session.signInLink)
+                    .animation(reduceMotion ? nil : .spring(duration: 0.3), value: session.signInLink)
             }
             keyBar
         }
@@ -1119,6 +1128,7 @@ struct SnippetPicker: View {
     @Environment(\.dismiss) var dismiss
     let session: TerminalSession
     @State var pending: Snippet?
+    @State var pendingRuns = true   // false: "Paste", so no Enter at the end
     @State var values: [String: String] = [:]
     @State var allTabs = false
 
@@ -1139,18 +1149,18 @@ struct SnippetPicker: View {
             .sheet(item: $pending) { s in
                 Form {
                     ForEach(s.variables, id: \.self) { name in TextField(name, text: Binding(get: { values[name] ?? "" }, set: { values[name] = $0 })) }
-                    Button("Run") { send(fill(s), newline: true); pending = nil; dismiss() }
+                    Button(pendingRuns ? "Run" : "Paste") { send(fill(s), newline: pendingRuns); pending = nil; dismiss() }
                 }
             }
         }
     }
     func fill(_ s: Snippet) -> String { s.variables.reduce(s.script) { $0.replacingOccurrences(of: "{{\($1)}}", with: values[$1] ?? "") } }
     func run(_ s: Snippet, newline: Bool) {
-        if !s.variables.isEmpty { pending = s; return }
+        if !s.variables.isEmpty { pendingRuns = newline; pending = s; return }
         send(s.script, newline: newline); dismiss()
     }
     func send(_ text: String, newline: Bool) {
-        let targets = allTabs ? sessions.open : [session]
+        let targets = allTabs ? sessions.open.filter { !$0.locked } : [session]   // nothing is typed into a locked session
         targets.forEach { $0.send(text: text + (newline ? "\n" : "")) }
     }
 }
@@ -1183,7 +1193,7 @@ struct BackupRows: View {
     @Binding var restoring: Bool
     @State var exportURL: URL?
     var body: some View {
-        Button { exportURL = backupFile() } label: { row("Back up vault (file)", "Saves hosts, groups, keys, snippets and settings", "arrow.up.arrow.down") }
+        Button { exportURL = backupFile() } label: { row("Back up vault (file)", "Saves hosts, groups, snippets and settings, but no passwords or private keys", "arrow.up.arrow.down") }
         if let exportURL { ShareLink(item: exportURL) { Label("Share backup file", systemImage: "square.and.arrow.up") } }
         Button { restoring = true } label: { row("Restore from backup", "Choose a NET SSH backup file", "arrow.counterclockwise") }
     }
@@ -1317,6 +1327,8 @@ struct SettingsView: View {
     @State var restoring = false
     @State var setPIN = false
     @State var pin = ""
+    @State var pinAgain = ""
+    @State var badPIN = false
     var keepAliveNote: String {
         let base = "Keep Alive stops an idle connection from being dropped, and closes it when the server no longer answers."
         if Platform.isMac { return base }
@@ -1365,9 +1377,14 @@ struct SettingsView: View {
         .netBG().navigationTitle("Settings")
         .alert("Set PIN", isPresented: $setPIN) {
             SecureField("4–8 digits", text: $pin).keyboardType(.numberPad)
-            Button("Save") { if pin.count >= 4, Secrets.set(pin, for: "app-pin") { v.settings.usePIN = true }; pin = "" }
-            Button("Cancel", role: .cancel) { pin = "" }
+            SecureField("Repeat", text: $pinAgain).keyboardType(.numberPad)
+            Button("Save") {
+                if (4...8).contains(pin.count), pin.allSatisfy(\.isNumber), pin == pinAgain, Secrets.set(pin, for: "app-pin") { v.settings.usePIN = true } else { badPIN = true }
+                pin = ""; pinAgain = ""
+            }
+            Button("Cancel", role: .cancel) { pin = ""; pinAgain = "" }
         }
+        .alert("PIN not set", isPresented: $badPIN) { Button("OK") {} } message: { Text("Use 4 to 8 digits, and type the same ones twice.") }
         .modifier(RestoreFlow(choosing: $restoring))
     }
 }
@@ -1382,6 +1399,7 @@ struct LockView: View {
     @State var wrong = false
     @State var shake: CGFloat = 0
     @State var asking = false
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
     /// A wait of more than a minute means the clock was moved back. It is ignored, or it could last for days.
     var waitUntil: Date? { let d = Date(timeIntervalSince1970: waitStamp); return d.timeIntervalSinceNow > 61 ? nil : d }
     var body: some View {
@@ -1393,8 +1411,10 @@ struct LockView: View {
                     .frame(width: 180).padding().background(.thinMaterial, in: .rect(cornerRadius: 12))
                     .onChange(of: pin) { _, p in check(p) }
                     .modifier(Shake(amount: shake))
-                if wrong { Text("Wrong PIN. \(5 - attempts) attempts left.").font(.caption).foregroundStyle(.red) }
-                if let w = waitUntil, w > Date() { Text("Too many failed attempts. Try again later.").font(.caption).foregroundStyle(.red) }
+                TimelineView(.periodic(from: .now, by: 1)) { t in   // so the message goes away when the wait is over
+                    if let w = waitUntil, w > t.date { Text("Too many failed attempts. Try again in \(counted(Int(w.timeIntervalSince(t.date)) + 1, "second", "seconds")).") }
+                    else if wrong, attempts > 0 { Text("Wrong PIN. \(counted(5 - attempts, "attempt", "attempts")) left.") }
+                }.font(.caption).foregroundStyle(.red)
             }
             if v.settings.useFaceID { Button("Use \(Biometry.name)", action: faceID) }
         }
@@ -1408,7 +1428,7 @@ struct LockView: View {
         if p == real { attempts = 0; waitStamp = 0; locked = false; wrong = false } else {
             attempts += 1; pin = ""; wrong = true
             UINotificationFeedbackGenerator().notificationOccurred(.error)
-            withAnimation(.default) { shake += 1 }
+            if !reduceMotion { withAnimation(.default) { shake += 1 } }
             if attempts >= 5 { waitStamp = Date().timeIntervalSince1970 + 60; attempts = 0 }
         }
     }

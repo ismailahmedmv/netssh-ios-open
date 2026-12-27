@@ -10,17 +10,25 @@ enum KeyInstaller {
 
     static func keyAuth(_ user: String, _ key: SSHKey) throws -> SSHAuthenticationMethod {
         guard let pem = Secrets.get(key.secretAccount) else { throw Failure(msg: "The private key is missing.") }
-        let pp = Secrets.get(key.passphraseAccount).map { Data($0.utf8) }
-        switch key.type {
-        case "RSA": return .rsa(username: user, privateKey: try Insecure.RSA.PrivateKey(sshRsa: pem, decryptionKey: pp))
-        default: return .ed25519(username: user, privateKey: try Curve25519.Signing.PrivateKey(sshEd25519: pem, decryptionKey: pp))
-        }
+        return try KeyTools.read(pem, passphrase: Secrets.get(key.passphraseAccount)).auth(user)
     }
 
-    @MainActor static func install(host: Host, username: String, password: String, key: SSHKey) async throws -> String {
+    /// The connection to the host's jump host, or nil if it has none.
+    @MainActor static func jumpConnection(for host: Host) async throws -> SSHClient? {
+        guard let id = host.jumpHostID else { return nil }
+        guard let jump = Vault.shared.host(id) else { throw SSHError.jumpHostGone }
+        let hid = "\(jump.hostname):\(jump.port)"
+        guard Vault.shared.knownHosts.contains(where: { $0.host == hid }) else { throw Failure(msg: "Connect to the jump host \(jump.title) once first, to check its host key.") }
+        do {
+            return try await SSHClient.connect(host: jump.hostname, port: jump.port, authenticationMethod: try TerminalSession.authMethod(for: jump),
+                                               hostKeyValidator: .custom(TOFUValidator(hostID: hid) { _, _ in false }), reconnect: .never)
+        } catch { throw Failure(msg: "Could not log in to the jump host \(jump.title). \(SSHError.friendly(error))") }
+    }
+
+    @MainActor static func install(host: Host, username: String, password: String, key: SSHKey) async throws -> (verified: Bool, message: String) {
         await RemoteSwitches.refreshIfOld()
         if let off = RemoteSwitches.offMessage(.installKey) { throw Failure(msg: off) }
-        let line = key.publicKey.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "'", with: "").replacingOccurrences(of: "\n", with: " ")
+        let line = key.publicLine.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "'", with: "").replacingOccurrences(of: "\n", with: " ")
         let parts = line.split(separator: " ")
         guard (line.hasPrefix("ssh-") || line.hasPrefix("ecdsa-")), parts.count > 1, parts[1].count >= 60 else {
             throw Failure(msg: "This key has no valid public key. Delete it and import it again.") }
@@ -30,20 +38,26 @@ enum KeyInstaller {
         if !password.isEmpty { auth = .passwordBased(username: username, password: password) }
         else if let k = Vault.shared.key(host.keyID) { auth = try keyAuth(username, k) }
         else { throw Failure(msg: "Enter the server password.") }
+        let jump = try await jumpConnection(for: host)
+        defer { if let jump { Task { try? await jump.close() } } }
+        func open(_ auth: SSHAuthenticationMethod) async throws -> SSHClient {
+            if let jump { return try await jump.jump(to: SSHClientSettings(host: host.hostname, port: host.port, authenticationMethod: { auth }, hostKeyValidator: .custom(validator))) }
+            return try await SSHClient.connect(host: host.hostname, port: host.port, authenticationMethod: auth, hostKeyValidator: .custom(validator), reconnect: .never)
+        }
         let c: SSHClient
-        do { c = try await SSHClient.connect(host: host.hostname, port: host.port, authenticationMethod: auth, hostKeyValidator: .custom(validator), reconnect: .never) }
-        catch { throw Failure(msg: "Login failed — check the username and password. (\(error.localizedDescription))") }
+        do { c = try await open(auth) } catch { throw Failure(msg: SSHError.friendly(error)) }
         let cmd = "umask 077; mkdir -p ~/.ssh && touch ~/.ssh/authorized_keys && chmod 700 ~/.ssh && chmod 600 ~/.ssh/authorized_keys && " +
-            "if grep -qF '\(line)' ~/.ssh/authorized_keys; then echo NETSSH_EXISTS; else printf '%s\\n' '\(line)' >> ~/.ssh/authorized_keys && echo NETSSH_ADDED; fi"
+            "if grep -qF '\(line)' ~/.ssh/authorized_keys; then echo NETSSH_EXISTS; else " +
+            "if [ -n \"$(tail -c 1 ~/.ssh/authorized_keys)\" ]; then echo >> ~/.ssh/authorized_keys; fi; " +   // a last line without a line end would swallow the new key
+            "printf '%s\\n' '\(line)' >> ~/.ssh/authorized_keys && echo NETSSH_ADDED; fi"
         let out: String
         do { out = String(buffer: try await c.executeCommand(cmd)) } catch { try? await c.close(); throw Failure(msg: "The server did not accept the key: \(error.localizedDescription)") }
         try? await c.close()
         guard out.contains("NETSSH_") else { throw Failure(msg: "The server did not accept the key (is this a standard OpenSSH server?).") }
         var ok = false
-        if let c2 = try? await SSHClient.connect(host: host.hostname, port: host.port, authenticationMethod: try keyAuth(username, key),
-                                                 hostKeyValidator: .custom(validator), reconnect: .never) { ok = true; try? await c2.close() }
-        return (out.contains("NETSSH_EXISTS") ? "The key was already on the server. " : "Key added to ~/.ssh/authorized_keys. ") +
-            (ok ? "Key login verified ✓" : "Could not verify key login — the server may not allow public-key authentication.")
+        if let c2 = try? await open(try keyAuth(username, key)) { ok = true; try? await c2.close() }
+        return (ok, (out.contains("NETSSH_EXISTS") ? "The key was already on the server. " : "Key added to ~/.ssh/authorized_keys. ") +
+            (ok ? "Key login verified ✓" : "Could not verify key login — the server may not allow public-key authentication. This host's sign-in was not changed."))
     }
 }
 
@@ -100,14 +114,19 @@ struct InstallKeyView: View {
         busy = true; result = nil
         let hid = "\(h.hostname):\(h.port)"
         if !v.knownHosts.contains(where: { $0.host == hid }) {
-            do { trustPrompt = try await HostKeyProbe.fetch(host: h.hostname, port: h.port) } catch { result = (false, "Could not reach \(h.hostname): \(error.localizedDescription)"); busy = false }
+            do {
+                let jump = try await KeyInstaller.jumpConnection(for: h)
+                defer { if let jump { Task { try? await jump.close() } } }
+                trustPrompt = try await HostKeyProbe.fetch(host: h.hostname, port: h.port, through: jump)
+            } catch { result = (false, SSHError.friendly(error)); busy = false }
             return
         }
         let pw = password.isEmpty ? (Secrets.get(h.passwordAccount) ?? "") : password
         do {
-            let m = try await KeyInstaller.install(host: h, username: username, password: pw, key: k)
-            result = (true, m); added()
-            if useForHost, let i = v.hosts.firstIndex(where: { $0.id == h.id }) { v.hosts[i].keyID = k.id; v.hosts[i].username = username }
+            let (verified, m) = try await KeyInstaller.install(host: h, username: username, password: pw, key: k)
+            result = (verified, m)
+            if verified { added() }
+            if verified, useForHost, let i = v.hosts.firstIndex(where: { $0.id == h.id }) { v.hosts[i].keyID = k.id; v.hosts[i].username = username }
         } catch { result = (false, error.localizedDescription) }
         busy = false
     }

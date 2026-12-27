@@ -40,6 +40,11 @@ struct SSHKey: Codable, Identifiable, Hashable {
     var publicKey: String
     var secretAccount: String { "key-\(id.uuidString)" }
     var passphraseAccount: String { "key-pp-\(id.uuidString)" }
+    /// The public key, or the one made from the private key: earlier versions saved imported RSA keys without it.
+    var publicLine: String {
+        if !publicKey.isEmpty { return publicKey }
+        return Secrets.get(secretAccount).flatMap { try? KeyTools.read($0, passphrase: Secrets.get(passphraseAccount)) }?.publicLine ?? ""
+    }
 }
 
 struct Identity: Codable, Identifiable, Hashable {

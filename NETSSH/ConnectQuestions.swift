@@ -141,12 +141,12 @@ struct HostKeyCard: View {
     let answer: (Bool) -> Void
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("First time connecting to this server. Trust it?").font(.headline).accessibilityAddTraits(.isHeader)
+            Text("First time connecting to this server. Trust it?").font(.headline).fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
             VStack(alignment: .leading, spacing: 4) {
                 Text(question.address).fontWeight(.semibold)
                 Text("If you can, check that this fingerprint matches the one your server or provider shows:").foregroundStyle(.secondary)
-            }.font(.subheadline)
-            Text("\(question.type)\n\(question.fingerprint)").font(.footnote.monospaced()).textSelection(.enabled)
+            }.font(.subheadline).fixedSize(horizontal: false, vertical: true)   // whole texts, also above the keyboard
+            Text("\(question.type)\n\(question.fingerprint)").font(.footnote.monospaced()).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                 .padding(10).frame(maxWidth: .infinity, alignment: .leading)
                 .background(SwiftUI.Color(uiColor: .tertiarySystemFill), in: .rect(cornerRadius: 10))
             ButtonPair {
@@ -169,7 +169,7 @@ struct PasswordCard: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Password for \(question.user)@\(question.address)").font(.headline).accessibilityAddTraits(.isHeader)
             if question.refused {
-                Text("The server didn't accept the password. Try again, or use an SSH key if this server takes no passwords.").font(.subheadline).foregroundStyle(.red)
+                Text("The server didn't accept the password. Try again, or use an SSH key if this server takes no passwords.").font(.subheadline).fixedSize(horizontal: false, vertical: true).foregroundStyle(.red)
             }
             SecureField("Password", text: $password).textContentType(.password).focused($focused).submitLabel(.go).onSubmit(connect)
                 .padding(12).background(SwiftUI.Color(uiColor: .tertiarySystemFill), in: .rect(cornerRadius: 10))

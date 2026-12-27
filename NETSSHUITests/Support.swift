@@ -134,7 +134,7 @@ class ScreenTestCase: XCTestCase {
             RunLoop.current.run(until: Date() + 0.4)
             let b = app.buttons.matching(NSPredicate(format: "label == %@", label)).allElementsBoundByIndex
             if let e = b.first(where: { $0.exists && $0.isHittable }) { return e }
-            guard let seen = app.buttons.matching(NSPredicate(format: "label IN %@", ["Files", "Edit", "Add SSH Key to Server", "Install AI Tools…", "Port Forwarding", "Snippets", "Known Hosts"]))
+            guard let seen = app.buttons.matching(NSPredicate(format: "label IN %@", ["Keychain", "Files", "Edit", "Add SSH Key to Server", "Install AI Tools…", "Port Forwarding", "Snippets", "Known Hosts"]))
                 .allElementsBoundByIndex.last(where: { $0.exists && $0.isHittable }) else { continue }
             let from = seen.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
             from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: -220)))
@@ -178,12 +178,20 @@ class ScreenTestCase: XCTestCase {
         let f = field(name, file: file, line: line)
         f.hit(); f.typeText(text)
     }
+    /// Where the visible part of a page ends: at the bottom of the screen, the keyboard, or the buttons fixed above them. What is
+    /// behind those buttons counts as "hittable", but a tap there presses the button.
+    private var bottom: CGFloat {
+        var y = app.frame.maxY - 40
+        if app.keyboards.firstMatch.exists { y = min(y, app.keyboards.firstMatch.frame.minY) }
+        for b in ["Save and Connect", "Save"].map({ app.buttons[$0].firstMatch }) where b.exists && b.frame.minY > app.frame.height * 0.3 { y = min(y, b.frame.minY) }
+        return y
+    }
     /// Scrolls down until the element can be tapped.
     @discardableResult
     func scroll(to make: () -> XCUIElement, _ what: String, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
         for _ in 0..<14 {
             let e = make()
-            if e.exists, e.isHittable, isMac || e.frame.maxY < app.frame.maxY - 40 { return e }
+            if e.exists, e.isHittable, isMac || e.frame.maxY < bottom { return e }
             swipeUpInForm()
         }
         keep("missing: \(what)")
@@ -210,7 +218,10 @@ class ScreenTestCase: XCTestCase {
     /// Opens a picker that is shown as a menu, and picks a value.
     func pick(_ value: String, in name: String, file: StaticString = #filePath, line: UInt = #line) {
         let p = NSPredicate(format: "label BEGINSWITH %@", name)
-        scroll(to: { (isMac ? any(Self.macButtons) : app.buttons).matching(p).firstMatch }, name, file: file, line: line).hit()
+        scroll(to: {   // not a button of the page behind the form, such as the tab "Hosts"
+            let q = (isMac ? any(Self.macButtons) : app.buttons).matching(p)
+            return q.allElementsBoundByIndex.first { $0.exists && $0.isHittable } ?? q.firstMatch
+        }, name, file: file, line: line).hit()
         button(value, file: file, line: line).hit()
     }
 
@@ -244,7 +255,7 @@ class ScreenTestCase: XCTestCase {
         find(app.tabBars.buttons.matching(NSPredicate(format: "label == %@", tab)), tab, file: file, line: line).hit()
         for _ in 0..<3 where !app.navigationBars[tab].exists { app.navigationBars.buttons.element(boundBy: 0).hit(); _ = app.navigationBars[tab].waitForExistence(timeout: 2) }
         guard page != tab else { return }
-        if tab == "Hosts" { button("Other pages", file: file, line: line).hit(); button(page, file: file, line: line).hit() }
+        if tab == "Hosts" { button("Other pages", file: file, line: line).hit(); item(page, file: file, line: line).hit() }
         else { find(app.staticTexts.matching(NSPredicate(format: "label == %@", page)), page, file: file, line: line).hit() }
         XCTAssertTrue(isOpen(page == "Logs" ? "Session logs" : page), "\(page) didn't open", file: file, line: line)
     }

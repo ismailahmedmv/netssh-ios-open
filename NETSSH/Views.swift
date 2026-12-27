@@ -662,7 +662,7 @@ struct KeychainView: View {
                         Spacer()
                         Button("Add to Server", systemImage: "arrow.up.to.line") { installKey = k }
                             .buttonStyle(.bordered).controlSize(.small).disabled(v.hosts.isEmpty)
-                            .dynamicTypeSize(...DynamicTypeSize.xLarge).fixedSize()   // larger text would leave no room for the key's name
+                            .dynamicTypeSize(...DynamicTypeSize.xLarge).lineLimit(1).layoutPriority(1)   // larger text would leave no room for the key's name
                     }
                     .glassRow()
                     .contextMenu { Button("Add to Server", systemImage: "arrow.up.to.line") { installKey = k }

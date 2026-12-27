@@ -323,6 +323,19 @@ def test_charset():
     check("Charset utf-8: unchanged", run("utf-8", "encode", "é日".encode()) == "é日".encode() == run("utf-8", "decode", "é日".encode()))
 
 
+def test_why():
+    """The reason a server can't be reached, in words for the user."""
+    def why(host, port): return subprocess.run([PROBE, "why", host, str(port)], capture_output=True, text=True, timeout=100).stdout.strip()
+    r = why("127.0.0.1", free_port()); check("Why: nothing listens", r == "Connection refused. Is SSH running on that port?", r)
+    r = why("nothing.invalid", 22); check("Why: no such address", r == "Could not find a server with this address. Check the address and your internet connection.", r)
+    closes = socket.create_server(("127.0.0.1", 0)); threading.Thread(target=lambda: closes.accept()[0].close(), daemon=True).start()
+    r = why("127.0.0.1", closes.getsockname()[1]); check("Why: the server hangs up", r == "The server closed the connection.", r)
+    if sys.platform != "linux": return   # only there a full queue makes a server silent
+    silent = socket.create_server(("127.0.0.1", 0), backlog=0); waiting = []
+    for _ in range(4): s = socket.socket(); s.setblocking(False); s.connect_ex(silent.getsockname()); waiting.append(s)
+    r = why("127.0.0.1", silent.getsockname()[1]); check("Why: no answer", r == "The server doesn't answer. Check the address and that the server is on and reachable.", r)
+
+
 def test_addresses():
     cases = {"ssh admin@192.0.2.1": "admin|192.0.2.1|22", "admin@192.0.2.1:2222": "admin|192.0.2.1|2222", "ssh -p 2222 a@b.example": "a|b.example|2222",
              "ssh a@b.example -p2222": "a|b.example|2222", "ssh -i ~/.ssh/key a@b.example": "a|b.example|22", "ssh -vA -l bob b.example uptime": "bob|b.example|22",
@@ -428,7 +441,7 @@ def sshd(): servers.append(Sshd()); return servers[-1]
 jobs = [lambda: test_answers(sshd()), lambda: test_ends(sshd()), lambda: test_local(sshd()), lambda: test_local(sshd(), sshd()), lambda: test_remote(sshd()), lambda: test_dynamic(sshd()),
         lambda: test_keep_alive(sshd()), lambda: test_keep_alive(sshd(), sshd()),
         lambda: test_keep_alive_off(sshd()), test_charset, test_handshake_sizes,
-        test_addresses, test_keys, test_files, test_host_key_through_jump, test_sign_in]
+        test_addresses, test_why, test_keys, test_files, test_host_key_through_jump, test_sign_in]
 def guarded(job):
     try: job()
     except Exception as e: import traceback; traceback.print_exc(); failures.append(repr(e))

@@ -70,7 +70,8 @@ final class CoreTests: ScreenTestCase {
         // The right one, remembered: the next connection doesn't ask.
         type(password, into: "Password"); row("Remember it on this").tap(); button("Connect").tap(); noSavedPassword()
         run("echo in", writes: "asked", "in")
-        button("Close session").tap(); open("Hosts"); row("Test server").tap()
+        // Started again without the wrong one, which would hide what the app saved.
+        try start(); connect(trust: false)
         run("echo remembered", writes: "remembered", "remembered")
     }
 
@@ -93,7 +94,7 @@ final class CoreTests: ScreenTestCase {
         try start(vault(), secrets: ["host-pw-\(id)": password])
         open("Hosts"); button("More for Test server").tap(); button("Files").tap()
         XCTAssertTrue(asksToTrust(20)); button("Trust").tap()
-        XCTAssertTrue(has("..", timeout: 20), "The files don't show"); keep("Files from the host menu"); button("Done").tap()
+        XCTAssertTrue(has("Folder .ssh", timeout: 20), "The files don't show"); keep("Files from the host menu"); button("Done").tap()
         XCTAssertFalse(app.buttons["Close session"].exists, "A terminal opened too")
     }
 
@@ -119,20 +120,31 @@ final class CoreTests: ScreenTestCase {
         connect(); run("echo key", writes: "keyfile", "key")
     }
 
+    /// A list only holds the rows near the visible ones, so it scrolls down. Never up: a swipe down at the top closes the sheet.
+    private func inList(_ name: String) -> Bool {
+        for _ in 0..<5 {
+            let row = app.buttons[name].firstMatch
+            if row.waitForExistence(timeout: 3), row.isHittable { return true }
+            app.swipeUp()
+        }
+        return false
+    }
+
     func testFiles() throws {
         try start(vault(), secrets: ["host-pw-\(id)": password])
         connect()
         run("echo hello | tee notes.txt", writes: "made", "hello")
         button("Add").tap(); button("SFTP Files").tap()
-        XCTAssertTrue(has("File notes.txt", timeout: 20)); keep("Files")
+        XCTAssertTrue(has("Folder .ssh", timeout: 20)); keep("Files")
         button("Add").tap(); button("New folder").tap(); app.alerts.textFields.firstMatch.tap(); app.alerts.textFields.firstMatch.typeText("netssh made this"); button("Create").tap()
-        XCTAssertTrue(has("Folder netssh made this", timeout: 10), "The new folder isn't in the list")
+        XCTAssertTrue(inList("Folder netssh made this"), "The new folder isn't in the list")
         app.buttons["Folder netssh made this"].firstMatch.press(forDuration: 1.2); button("Rename").tap()
         let f = app.alerts.textFields.firstMatch; f.tap(); f.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 30) + "renamed"); app.alerts.buttons["Rename"].tap()
-        XCTAssertTrue(has("Folder renamed", timeout: 10)); app.buttons["Folder renamed"].firstMatch.tap()
+        XCTAssertTrue(inList("Folder renamed")); app.buttons["Folder renamed"].firstMatch.tap()
         XCTAssertFalse(has("File ", timeout: 2)); keep("Files empty folder"); row("..").tap()
-        XCTAssertTrue(has("Folder renamed", timeout: 10)); app.buttons["Folder renamed"].firstMatch.press(forDuration: 1.2); button("Delete").tap(); app.alerts.buttons["Delete"].tap()
+        XCTAssertTrue(inList("Folder renamed")); app.buttons["Folder renamed"].firstMatch.press(forDuration: 1.2); button("Delete").tap(); app.alerts.buttons["Delete"].tap()
         eventually("The folder is deleted") { !app.buttons["Folder renamed"].exists }
+        XCTAssertTrue(inList("File notes.txt"), "The new file isn't in the list"); keep("Files end")
         button("Done").tap()
         run("echo still", writes: "aftersftp", "still")
     }
@@ -222,9 +234,13 @@ final class CoreTests: ScreenTestCase {
         // The first time, iOS asks whether the app may use Face ID.
         let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons.matching(NSPredicate(format: "label IN %@", ["Allow", "OK"])).firstMatch
         if allow.waitForExistence(timeout: 4) { keep("May the app use Face ID"); allow.tap() }
-        eventually("Face ID opens the session", timeout: 20) {
+        eventually("Face ID opens the session", timeout: 40) {
+            // A match that comes before iOS looks for a face counts as a failed try, and then the app waits for a tap.
+            let again = app.buttons["Unlock with Face ID"].firstMatch
+            if again.exists, again.isEnabled, again.isHittable { again.tap() }
+            RunLoop.current.run(until: Date() + 2)
             CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(), CFNotificationName("com.apple.BiometricKit_Sim.pearl.match" as CFString), nil, nil, true)
-            RunLoop.current.run(until: Date() + 1)
+            RunLoop.current.run(until: Date() + 2)
             return !app.staticTexts["Session locked"].exists
         }
         run("echo open", writes: "unlocked", "open")

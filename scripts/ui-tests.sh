@@ -53,6 +53,11 @@ ARGS=(-project NETSSH.xcodeproj -scheme NETSSH -clonedSourcePackagesDirPath buil
       -skipPackagePluginValidation -skipMacroValidation CODE_SIGNING_ALLOWED=NO)
 P="$OUT/dd/Build/Products"
 if [ -f "$READY" ]; then mkdir -p "$P"; tar -xf "$READY" -C "$P"; else
+  # Fetching the libraries fails now and then, and leaves half a download behind that fails again.
+  for i in 1 2 3; do
+    xcodebuild -resolvePackageDependencies "${ARGS[@]:0:6}" -skipPackagePluginValidation -skipMacroValidation > "$OUT/packages.log" 2>&1 && break
+    tail -3 "$OUT/packages.log"; [ $i != 3 ] || exit 1; rm -rf ~/Library/Caches/org.swift.swiftpm build-ci/SourcePackages; sleep 20
+  done
   if ! xcodebuild build-for-testing "${ARGS[@]}" > "$OUT/build.log" 2>&1; then grep -E "error:" "$OUT/build.log" | sort -u | head -40; tail -5 "$OUT/build.log"; rm -rf "$OUT/dd"; exit 1; fi
   echo "== Built"
 fi

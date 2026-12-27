@@ -59,13 +59,33 @@ final class HostKeyCheck: NIOSSHClientServerAuthenticationDelegate, Sendable {
 enum SSHError: LocalizedError {
     case rejected, hostKeyChanged(String), noCredentials, badKey(String), jumpHostGone, jump(String, String)
     case keyRefused, passwordRefused
+    private static let noAnswer = "The server doesn't answer. Check the address and that the server is on and reachable."
     static func friendly(_ error: Error) -> String {
         if let e = error as? SSHError { return e.errorDescription ?? "\(e)" }
+        // By type first: the text of these errors is for developers and changes between versions of the library.
+        if let e = error as? NIOConnectionError {
+            if let first = e.connectionErrors.first { return friendly(first.error) }
+            return "Could not find a server with this address. Check the address and your internet connection."
+        }
+        if let e = error as? ChannelError {
+            switch e {
+            case .connectTimeout: return noAnswer
+            case .eof, .ioOnClosedChannel, .alreadyClosed, .inputClosed, .outputClosed: return "The server closed the connection."
+            default: break
+            }
+        }
+        if let e = error as? IOError {
+            switch e.errnoCode {
+            case ECONNREFUSED: return "Connection refused. Is SSH running on that port?"
+            case ETIMEDOUT: return noAnswer
+            case ENETUNREACH, ENETDOWN, EHOSTUNREACH, EHOSTDOWN: return "The server can't be reached from here. Check your internet connection and the address."
+            case ECONNRESET, EPIPE, ENOTCONN, ECONNABORTED: return "The server closed the connection."
+            default: break
+            }
+        }
         let d = String(describing: error)
-        if d.contains("connectTimeout") || d.contains("timedOut") || d.contains("Timeout") { return "Connection timed out. Check the address and that the server is reachable." }
-        if d.contains("connectionRefused") || d.contains("ECONNREFUSED") || d.contains("errno: 61") || d.contains("errno: 111") { return "Connection refused. Is SSH running on that port?" }
-        if d.contains("NIOConnectionError") || d.contains("resolution") || d.contains("dns") { return "Could not connect to the host. Check the hostname/IP and port." }
-        if d.contains("Disconnected") || d.contains("ChannelError.eof") || d.contains("tcpShutdown") || d.contains("Connection reset") { return "The server closed the connection." }
+        if d.localizedCaseInsensitiveContains("timeout") || d.contains("timedOut") { return noAnswer }
+        if d.contains("Disconnected") || d.contains("tcpShutdown") { return "The server closed the connection." }
         if d.contains("allAuthenticationOptionsFailed") || d.contains("authentication") { return "Authentication failed. Check the username, password or key." }
         return error.localizedDescription
     }

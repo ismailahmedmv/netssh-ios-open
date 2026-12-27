@@ -18,6 +18,7 @@ rel/
 ConnectionTests/.build/
 build-ci/
 build-ui/
+build-products/
 __pycache__/
 
 # your own key for crash reports

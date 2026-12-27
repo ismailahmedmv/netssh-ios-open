@@ -1,0 +1,11 @@
+{
+  "copied": [
+    {"ecosystem": "SwiftURL", "name": "github.com/apple/swift-nio-ssh", "note": "Packages/swift-nio-ssh. No version here, so any published hole is reported"},
+    {"ecosystem": "SwiftURL", "name": "github.com/Wellz26/swift-nio-ssh", "note": "the fork that Packages/swift-nio-ssh was copied from", "commit": "d88989f3d3bb1dfb2a38ce4af598afbf7fc3095c"}
+  ],
+  "known": [
+    {"id": "GHSA-jq43-q8mx-r7mq", "library": "github.com/migueldeicaza/SwiftTerm", "at": "6f6e52ee565ae98d31e53b326a7c7b206d87cb19", "since": "2026-12-27", "why": "Fixed in 1.2.0. The app uses a newer commit that holds the fix; it only has no version number."},
+    {"id": "CVE-2026-43823", "library": "github.com/apple/swift-crypto", "at": "3.15.1", "since": "2026-12-27", "why": "RSA keys in _CryptoExtras, which neither the app nor Citadel uses. Fixed in 4.5.1, but Citadel 0.12.1 needs version 3."},
+    {"id": "CVE-2026-86983", "library": "github.com/apple/swift-crypto", "at": "3.15.1", "since": "2026-12-27", "why": "P-384 VOPRF, which neither the app nor Citadel uses. Fixed in 5.0.3, but Citadel 0.12.1 needs version 3."}
+  ]
+}

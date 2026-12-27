@@ -123,12 +123,12 @@ final class WalkTests: ScreenTestCase {
         try start(TestVault())   // makes the folder
         app.terminate(); try Data(old.utf8).write(to: vaultFile)
         try start()
-        open("Hosts"); XCTAssertTrue(has("Cloud PC") && has("pi.local") && has("Servers"), "A host or group is missing"); keep("After the update - Hosts")
+        open("Hosts"); XCTAssertTrue(has("Cloud Server") && has("pi.local") && has("Servers"), "A host or group is missing"); keep("After the update - Hosts")
         open("Keychain"); XCTAssertTrue(has("laptop") && has("Deploy"))
         open("Snippets"); XCTAssertTrue(has("Restart"))
         open("Port Forwarding"); XCTAssertTrue(has("DB"))
         open("Known Hosts"); XCTAssertTrue(has("203.0.113.10:22"))
-        open("Hosts"); menu("Cloud PC", "Duplicate")   // makes the new version write the file
+        open("Hosts"); menu("Cloud Server", "Duplicate")   // makes the new version write the file
         eventually("The copy is saved") { try savedList("hosts").count == 3 }
         let before = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(old.utf8)) as? [String: Any]), after = try saved()
         for list in ["hosts", "groups", "keys", "identities", "snippets", "forwards", "knownHosts", "logs"] {
@@ -148,21 +148,21 @@ enum VaultFrom10 {
     /// The same file as in NETSSHTests/VaultCompatibilityTests.swift, without Face ID, which would ask in the test.
     static let json = #"""
     {"hosts": [
-      {"id": "6F1C2B8E-1D2A-4C55-9E0B-1A2B3C4D5E60", "label": "Cloud PC", "hostname": "203.0.113.10", "port": 22, "username": "admin",
+      {"id": "6F1C2B8E-1D2A-4C55-9E0B-1A2B3C4D5E60", "label": "Cloud Server", "hostname": "203.0.113.10", "port": 22, "username": "admin",
        "groupID": "0B6E9A3C-2F7D-4E1A-8B5C-111111111111", "tags": ["prod", "web"], "keyID": "9D8C7B6A-5F4E-4D3C-2B1A-222222222222", "backspaceCtrlH": false,
        "agentForwarding": true, "useMosh": false, "useTelnet": false, "charset": "utf-8", "env": {"LANG": "en_US.UTF-8"}, "lastConnected": 787000000.5},
       {"id": "7A2D3C9F-2E3B-4D66-8F1C-2B3C4D5E6F70", "label": "", "hostname": "pi.local", "port": 2222, "username": "pi", "tags": [], "backspaceCtrlH": true,
        "agentForwarding": false, "useMosh": false, "useTelnet": false, "charset": "utf-8", "env": {}}],
      "groups": [{"id": "0B6E9A3C-2F7D-4E1A-8B5C-111111111111", "name": "Servers"}],
      "keys": [{"id": "9D8C7B6A-5F4E-4D3C-2B1A-222222222222", "label": "laptop", "type": "ED25519",
-               "publicKey": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKtpR/aX61J8hmPaBtLty2k/qmg4bOZDA6dvgVQeua3N test"}],
+               "publicKey": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA test"}],
      "identities": [{"id": "3C4D5E6F-7081-4293-A4B5-333333333333", "label": "Deploy", "username": "deploy", "keyID": "9D8C7B6A-5F4E-4D3C-2B1A-222222222222"}],
      "snippets": [{"id": "4D5E6F70-8192-43A4-B5C6-444444444444", "name": "Restart", "script": "sudo systemctl restart {{SERVICE}}", "package": "Ops"}],
      "forwards": [{"id": "5E6F7081-92A3-44B5-C6D7-555555555555", "label": "DB", "kind": "Local", "hostID": "6F1C2B8E-1D2A-4C55-9E0B-1A2B3C4D5E60",
                    "bindAddress": "127.0.0.1", "localPort": 5433, "destination": "127.0.0.1", "destinationPort": 5432}],
      "knownHosts": [{"id": "6F708192-A3B4-45C6-D7E8-666666666666", "host": "203.0.113.10:22", "keyType": "ssh-ed25519",
                      "fingerprint": "SHA256:abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG", "added": 786000000}],
-     "logs": [{"id": "708192A3-B4C5-46D7-E8F9-777777777777", "date": 787000100, "hostTitle": "Cloud PC", "user": "admin", "device": "iPhone", "duration": 42.5}],
+     "logs": [{"id": "708192A3-B4C5-46D7-E8F9-777777777777", "date": 787000100, "hostTitle": "Cloud Server", "user": "admin", "device": "iPhone", "duration": 42.5}],
      "settings": {"fontSize": 15, "themeName": "Default", "scrollback": 1000, "keepAlive": 60, "pinchToZoom": true, "preventSleep": true, "useFaceID": false,
                   "usePIN": false, "pin": "", "autoLockMinutes": 1, "emulation": "xterm-256color", "boldBright": false, "bell": "Vibration",
                   "uiStyle": "Liquid Glass", "appearance": "Dark"}}

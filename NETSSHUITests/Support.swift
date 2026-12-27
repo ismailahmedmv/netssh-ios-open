@@ -224,7 +224,7 @@ struct TestVault {
         v.hosts = [host("Web Server", "web.example.com", id: hostID, ["groupID": groupID, "tags": ["prod", "web"], "keyID": keyID, "lastConnected": 787000000.5, "env": ["LANG": "en_US.UTF-8"]]),
                    host("Database for the accounting department", "db-primary.internal.example.com", port: 2222, user: "postgres-admin", ["tags": ["database", "backup"], "lastConnected": 786900000]),
                    host("", "192.0.2.44", user: "pi")]
-        v.keys = [["id": keyID, "label": "laptop", "type": "ED25519", "publicKey": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKtpR/aX61J8hmPaBtLty2k/qmg4bOZDA6dvgVQeua3N test"],
+        v.keys = [["id": keyID, "label": "laptop", "type": "ED25519", "publicKey": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA test"],
                   ["id": UUID().uuidString, "label": "old workstation in the server room", "type": "RSA", "publicKey": "ssh-rsa AAAA test"]]
         v.identities = [["id": identityID, "label": "Deploy", "username": "deploy", "keyID": keyID]]
         v.snippets = [["id": UUID().uuidString, "name": "Disk usage", "script": "df -h", "package": ""],

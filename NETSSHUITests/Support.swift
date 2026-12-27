@@ -91,11 +91,35 @@ class ScreenTestCase: XCTestCase {
         return query.firstMatch
     }
     func button(_ label: String, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
-        find(app.buttons.matching(NSPredicate(format: "label == %@", label)), label, file: file, line: line)
+        // On a Mac a choice in a menu, a tick box or a menu button isn't a "button", and some have a title instead of a label.
+        if isMac { return find(any(Self.macButtons).matching(NSPredicate(format: "label == %@ OR title == %@", label, label)), label, file: file, line: line) }
+        return find(app.buttons.matching(NSPredicate(format: "label == %@", label)), label, file: file, line: line)
+    }
+    static let macButtons: [XCUIElement.ElementType] = [.button, .menuItem, .menuButton, .popUpButton, .radioButton, .checkBox, .switch, .toggle, .disclosureTriangle]
+    func any(_ types: [XCUIElement.ElementType]) -> XCUIElementQuery {
+        app.descendants(matching: .any).matching(NSPredicate(format: "elementType IN %@", types.map(\.rawValue)))
+    }
+    /// Questions of the app. A Mac shows them as a sheet of the window.
+    var alerts: XCUIElementQuery { isMac ? any([.alert, .sheet, .dialog]) : app.alerts }
+    func asks(_ title: String) -> Bool { isMac ? has(title, timeout: 5) : app.alerts[title].waitForExistence(timeout: 5) }
+    /// Whether this page or form is open: the title of the window on a Mac, or else of the bar at the top.
+    func isOpen(_ title: String, timeout: TimeInterval = 10) -> Bool {
+        let end = Date() + timeout
+        repeat {
+            if app.navigationBars[title].exists || isMac && app.windows.matching(NSPredicate(format: "title == %@", title)).firstMatch.exists { return true }
+            RunLoop.current.run(until: Date() + 0.2)
+        } while Date() < end
+        return false
+    }
+    /// Delete, by swiping the row, or in its menu on a Mac.
+    func chooseDelete(_ text: String, file: StaticString = #filePath, line: UInt = #line) {
+        let r = row(text, file: file, line: line)
+        if isMac { r.openMenu(); find(app.menuItems.matching(NSPredicate(format: "title BEGINSWITH 'Delete' OR label BEGINSWITH 'Delete'")), "Delete", file: file, line: line).hit() }
+        else { r.swipeLeft(); button("Delete", file: file, line: line).hit() }
     }
     /// A choice in an open menu. With large text a menu shows only a part, so it is scrolled.
     func item(_ label: String, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
-        for _ in 0..<5 {
+        for _ in 0..<(isMac ? 0 : 5) {
             RunLoop.current.run(until: Date() + 0.4)
             let b = app.buttons.matching(NSPredicate(format: "label == %@", label)).allElementsBoundByIndex
             if let e = b.first(where: { $0.exists && $0.isHittable }) { return e }
@@ -113,7 +137,15 @@ class ScreenTestCase: XCTestCase {
         return find(app.descendants(matching: .any).matching(p).matching(NSPredicate(format: "elementType IN %@", [XCUIElement.ElementType.button, .staticText, .cell, .switch, .other].map(\.rawValue))), text, file: file, line: line)
     }
     func has(_ text: String, timeout: TimeInterval = 10) -> Bool {
-        app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch.waitForExistence(timeout: timeout)
+        guard isMac else { return app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch.waitForExistence(timeout: timeout) }
+        // The Mac's own texts, in alerts and at the top of the window, have a value instead of a label.
+        let end = Date() + timeout
+        repeat {
+            if app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch.exists { return true }
+            if app.staticTexts.allElementsBoundByIndex.contains(where: { ($0.value as? String)?.contains(text) == true }) { return true }
+            RunLoop.current.run(until: Date() + 0.2)
+        } while Date() < end
+        return false
     }
     func field(_ name: String, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
         let p = NSPredicate(format: "placeholderValue == %@ OR label == %@", name, name)
@@ -133,14 +165,14 @@ class ScreenTestCase: XCTestCase {
     }
     func type(_ text: String, into name: String, file: StaticString = #filePath, line: UInt = #line) {
         let f = field(name, file: file, line: line)
-        f.tap(); f.typeText(text)
+        f.hit(); f.typeText(text)
     }
     /// Scrolls down until the element can be tapped.
     @discardableResult
     func scroll(to make: () -> XCUIElement, _ what: String, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
         for _ in 0..<14 {
             let e = make()
-            if e.exists, e.isHittable, e.frame.maxY < app.frame.maxY - 40 { return e }
+            if e.exists, e.isHittable, isMac || e.frame.maxY < app.frame.maxY - 40 { return e }
             swipeUpInForm()
         }
         keep("missing: \(what)")
@@ -149,20 +181,26 @@ class ScreenTestCase: XCTestCase {
     }
     /// A short swipe in the part right of the sidebar, starting where no slider is.
     func swipeUpInForm() {
+        if isMac { app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.55)).scroll(byDeltaX: 0, deltaY: -250); return }
         let x = split ? 0.97 : 0.02
         let (from, to) = app.keyboards.firstMatch.exists ? (0.5, 0.3) : (0.7, 0.35)   // not on the keyboard
         app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: from)).press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: to)))
     }
     func flip(_ name: String, file: StaticString = #filePath, line: UInt = #line) {
+        if isMac {
+            let p = NSPredicate(format: "label == %@ OR title == %@", name, name)
+            scroll(to: { any([.checkBox, .switch, .toggle]).matching(p).firstMatch }, name, file: file, line: line).hit()
+            return
+        }
         let s = scroll(to: { app.switches[name].firstMatch }, name, file: file, line: line)
         let inner = s.switches.firstMatch
-        if inner.exists { inner.tap() } else { s.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap() }
+        if inner.exists { inner.hit() } else { s.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).hit() }
     }
     /// Opens a picker that is shown as a menu, and picks a value.
     func pick(_ value: String, in name: String, file: StaticString = #filePath, line: UInt = #line) {
         let p = NSPredicate(format: "label BEGINSWITH %@", name)
-        scroll(to: { app.buttons.matching(p).firstMatch }, name, file: file, line: line).tap()
-        button(value, file: file, line: line).tap()
+        scroll(to: { (isMac ? any(Self.macButtons) : app.buttons).matching(p).firstMatch }, name, file: file, line: line).hit()
+        button(value, file: file, line: line).hit()
     }
 
     // MARK: Moving around
@@ -172,16 +210,18 @@ class ScreenTestCase: XCTestCase {
     /// Goes to a page of the sidebar (iPad, Mac), or to a tab and its row (iPhone).
     func open(_ page: String, file: StaticString = #filePath, line: UInt = #line) {
         if split {
+            if isMac, page == "Hosts" { open("Logs", file: file, line: line) }   // leaves a group
             let name = page == "Connections" ? "Quick Connect" : page
             let end = Date() + 10
             while Date() < end {
                 let side = app.staticTexts.matching(NSPredicate(format: "label == %@", name)).allElementsBoundByIndex
-                    .filter { $0.exists && $0.frame.minX < 300 && $0.isHittable }.max { $0.frame.minY < $1.frame.minY }
+                    .filter { $0.exists && $0.frame.minX < 200 && $0.isHittable }.max { $0.frame.minY < $1.frame.minY }
                 if let side {
-                    side.tap()
+                    side.hit()
                     // Inside a group, the sidebar row is chosen already and does nothing.
+                    if isMac { RunLoop.current.run(until: Date() + 0.4); return }
                     let back = app.navigationBars.buttons["Hosts"]
-                    if page == "Hosts", back.waitForExistence(timeout: 0.5), back.isHittable { back.tap() }
+                    if page == "Hosts", back.waitForExistence(timeout: 0.5), back.isHittable { back.hit() }
                     return
                 }
                 RunLoop.current.run(until: Date() + 0.3)
@@ -190,31 +230,42 @@ class ScreenTestCase: XCTestCase {
             return
         }
         let tab = page == "Connections" ? "Connections" : ["Settings", "Sync", "Profile"].contains(page) ? "Profile" : "Hosts"
-        find(app.tabBars.buttons.matching(NSPredicate(format: "label == %@", tab)), tab, file: file, line: line).tap()
-        for _ in 0..<3 where !app.navigationBars[tab].exists { app.navigationBars.buttons.element(boundBy: 0).tap(); _ = app.navigationBars[tab].waitForExistence(timeout: 2) }
+        find(app.tabBars.buttons.matching(NSPredicate(format: "label == %@", tab)), tab, file: file, line: line).hit()
+        for _ in 0..<3 where !app.navigationBars[tab].exists { app.navigationBars.buttons.element(boundBy: 0).hit(); _ = app.navigationBars[tab].waitForExistence(timeout: 2) }
         guard page != tab else { return }
-        if tab == "Hosts" { button("Other pages", file: file, line: line).tap(); button(page, file: file, line: line).tap() }
-        else { find(app.staticTexts.matching(NSPredicate(format: "label == %@", page)), page, file: file, line: line).tap() }
-        XCTAssertTrue(app.navigationBars[page == "Logs" ? "Session logs" : page].waitForExistence(timeout: 10), "\(page) didn't open", file: file, line: line)
+        if tab == "Hosts" { button("Other pages", file: file, line: line).hit(); button(page, file: file, line: line).hit() }
+        else { find(app.staticTexts.matching(NSPredicate(format: "label == %@", page)), page, file: file, line: line).hit() }
+        XCTAssertTrue(isOpen(page == "Logs" ? "Session logs" : page), "\(page) didn't open", file: file, line: line)
     }
     /// Opens a group of the Hosts page.
     func openGroup(_ name: String, file: StaticString = #filePath, line: UInt = #line) {
-        open("Hosts", file: file, line: line); row(name, file: file, line: line).tap()
-        XCTAssertTrue(app.navigationBars[name].waitForExistence(timeout: 10), "The group \(name) didn't open", file: file, line: line)
+        open("Hosts", file: file, line: line); row(name, file: file, line: line).hit()
+        XCTAssertTrue(isOpen(name), "The group \(name) didn't open", file: file, line: line)
     }
     /// Unfolds "More options" in New Host.
-    func moreOptions() { scroll(to: { app.buttons["More options"].firstMatch }, "More options").tap() }
+    func moreOptions() { scroll(to: { app.buttons["More options"].firstMatch }, "More options").hit() }
     /// The + button of the page.
-    func plus() -> XCUIElement { find(app.navigationBars.buttons.matching(NSPredicate(format: "label IN %@ OR identifier == 'plus'", ["Add", "plus", "New Host"])), "+") }
+    func plus() -> XCUIElement {
+        guard isMac else { return find(app.navigationBars.buttons.matching(NSPredicate(format: "label IN %@ OR identifier == 'plus'", ["Add", "plus", "New Host"])), "+") }
+        let top = app.windows.firstMatch.frame.minY + 60, p = NSPredicate(format: "label IN %@ OR identifier == 'plus'", ["Add", "add", "plus", "New Host"])
+        let end = Date() + 10
+        while Date() < end {
+            if let b = any([.button, .menuButton, .popUpButton]).matching(p).allElementsBoundByIndex.first(where: { $0.exists && $0.isHittable && $0.frame.minY < top }) { return b }
+            RunLoop.current.run(until: Date() + 0.2)
+        }
+        keep("missing: +"); keep(text: app.debugDescription, "screen without +"); XCTFail("“+” isn't in the window's toolbar")
+        return app.buttons["+"]
+    }
+    private var formButtons: XCUIElementQuery { isMac ? app.buttons : app.navigationBars.buttons }
     /// The ✓ and ✕ of a form.
-    func check() -> XCUIElement { find(app.navigationBars.buttons.matching(NSPredicate(format: "label IN %@ OR identifier == 'checkmark'", ["checkmark", "Selected", "Done"])), "✓") }
-    func close() -> XCUIElement { find(app.navigationBars.buttons.matching(NSPredicate(format: "label IN %@ OR identifier == 'xmark'", ["xmark", "Close", "Cancel", "Done"])), "✕") }
+    func check() -> XCUIElement { find(formButtons.matching(NSPredicate(format: "label IN %@ OR identifier == 'checkmark'", ["checkmark", "Selected", "Done"])), "✓") }
+    func close() -> XCUIElement { find(formButtons.matching(NSPredicate(format: "label IN %@ OR identifier == 'xmark'", ["xmark", "Close", "Cancel", "Done"])), "✕") }
 
     /// iOS may offer to save a typed password.
     func noSavedPassword() {
-        for a in [app, XCUIApplication(bundleIdentifier: "com.apple.springboard")] {
+        for a in isMac ? [app] : [app, XCUIApplication(bundleIdentifier: "com.apple.springboard")] {
             let b = a.buttons["Not Now"]
-            if b.waitForExistence(timeout: 1) { b.tap() }
+            if b.waitForExistence(timeout: 1) { b.hit() }
         }
     }
 
@@ -222,7 +273,7 @@ class ScreenTestCase: XCTestCase {
 
     /// Keeps a picture. The script takes them out of the result file.
     func keep(_ name: String) {
-        let shot = isMac ? app.windows.firstMatch.screenshot() : XCUIScreen.main.screenshot()
+        let shot = XCUIScreen.main.screenshot()
         let a = XCTAttachment(screenshot: shot, quality: .medium)
         a.name = name; a.lifetime = .keepAlways
         add(a)
@@ -231,6 +282,25 @@ class ScreenTestCase: XCTestCase {
         let a = XCTAttachment(string: text)
         a.name = name; a.lifetime = .keepAlways
         add(a)
+    }
+}
+
+extension XCUIElement {
+    /// A tap, or a click on a Mac, where a tap does nothing. Nothing if the element is gone: its test has failed already.
+    func hit() {
+        #if targetEnvironment(macCatalyst)
+        if exists { click() }
+        #else
+        tap()
+        #endif
+    }
+    /// Opens the menu of a row: a long press, or a right click.
+    func openMenu() {
+        #if targetEnvironment(macCatalyst)
+        if exists { rightClick() }
+        #else
+        press(forDuration: 1.2)
+        #endif
     }
 }
 

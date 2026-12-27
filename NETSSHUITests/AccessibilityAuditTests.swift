@@ -8,16 +8,18 @@ final class AccessibilityAuditTests: ScreenTestCase {
     private var serious: [String] = []
 
     func testNormalText() throws { try auditAll(nil) }
+    #if !targetEnvironment(macCatalyst)
     func testLargestText() throws { try auditAll(Self.largest) }
+    #endif
 
     private func auditAll(_ textSize: String?) throws {
         continueAfterFailure = true
         try start(.filled(), textSize: textSize)
         for page in Self.pages + ["Connections"] + (split ? [] : ["Profile"]) + ["Sync", "Settings"] { open(page); try audit(page) }
-        openGroup("Production"); try audit("Group"); plus().tap(); try audit("New Host"); moreOptions(); try audit("New Host more options"); close().tap()
-        open("Keychain"); plus().tap(); button("Paste Key").tap(); try audit("Paste Key"); close().tap()
-        open("Port Forwarding"); plus().tap(); try audit("Port forward"); close().tap()
-        open("Snippets"); plus().tap(); try audit("Snippet"); close().tap()
+        openGroup("Production"); try audit("Group"); plus().hit(); try audit("New Host"); moreOptions(); try audit("New Host more options"); close().hit()
+        open("Keychain"); plus().hit(); button("Paste Key").hit(); try audit("Paste Key"); close().hit()
+        open("Port Forwarding"); plus().hit(); try audit("Port forward"); close().hit()
+        open("Snippets"); plus().hit(); try audit("Snippet"); close().hit()
         keep(text: issues.joined(separator: "\n") + "\n", "accessibility \(textSize == nil ? "normal" : "largest") text")
         XCTAssertEqual(serious, [])
     }

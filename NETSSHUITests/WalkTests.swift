@@ -6,11 +6,11 @@ final class WalkTests: ScreenTestCase {
     func testHosts() throws {
         try start(TestVault())
         open("Hosts")
-        button("New Host").tap()
+        button("New Host").hit()
         XCTAssertFalse(button("Save and Connect").isEnabled || button("Save only").isEnabled, "An empty host can be saved")
         type("box.example.com", into: "Address"); type("sam", into: "Username"); type("made-up-pass", into: "Password (optional)"); keep("New Host")
         moreOptions(); type("Test box", into: "Name"); type("one, two", into: "Tags"); keep("New Host more options")
-        button("Save only").tap(); noSavedPassword()
+        button("Save only").hit(); noSavedPassword()
         eventually("The host is saved") { try savedList("hosts").count == 1 }
         let h = try savedList("hosts")[0]
         XCTAssertEqual(h["hostname"] as? String, "box.example.com"); XCTAssertEqual(h["username"] as? String, "sam")
@@ -18,77 +18,77 @@ final class WalkTests: ScreenTestCase {
 
         // A port that doesn't exist is refused with a reason.
         menu("Test box", "Edit")
-        let port = scroll(to: { field("Port") }, "Port"); port.tap()
+        let port = scroll(to: { field("Port") }, "Port"); port.hit()
         port.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 5) + "70000")
-        button("Save").tap()
-        XCTAssertTrue(app.alerts["Check this host"].waitForExistence(timeout: 5), "Port 70000 was accepted"); button("OK").tap()
-        close().tap()
+        button("Save").hit()
+        XCTAssertTrue(asks("Check this host"), "Port 70000 was accepted"); button("OK").hit()
+        close().hit()
 
         menu("Test box", "Duplicate")
         eventually("The host is copied") { try savedList("hosts").count == 2 }
-        menu("Test box copy", "Delete"); app.alerts.buttons["Delete"].tap()
+        menu("Test box copy", "Delete"); alerts.buttons["Delete"].hit()
         eventually("The copy is deleted") { try savedList("hosts").count == 1 }
 
         // A group: add, use, delete. Its host stays.
-        plus().tap(); button("New Group").tap(); app.alerts.textFields.firstMatch.tap(); app.alerts.textFields.firstMatch.typeText("Lab"); button("Save").tap()
+        plus().hit(); button("New Group").hit(); alerts.textFields.firstMatch.hit(); alerts.textFields.firstMatch.typeText("Lab"); button("Save").hit()
         eventually("The group is saved") { try savedList("groups").count == 1 }
-        menu("Test box", "Edit"); pick("Lab", in: "Group"); button("Save").tap()
+        menu("Test box", "Edit"); pick("Lab", in: "Group"); button("Save").hit()
         eventually("The host is in the group") { try savedList("hosts")[0]["groupID"] != nil }
         XCTAssertTrue(has("1 host"), "The group doesn't say how many hosts it has")
         openGroup("Lab"); XCTAssertTrue(has("Test box"), "The host isn't in its group"); keep("Group")
         // A new host made here goes into the group, and the three-dot button shows the same menu as a long press.
-        plus().tap(); type("two.example.com", into: "Address"); button("Save only").tap(); noSavedPassword()
+        plus().hit(); type("two.example.com", into: "Address"); button("Save only").hit(); noSavedPassword()
         eventually("The second host is in the group too") { try savedList("hosts").allSatisfy { $0["groupID"] != nil } && savedList("hosts").count == 2 }
-        button("More for two.example.com").tap(); keep("Host menu"); button("Delete").tap(); app.alerts.buttons["Delete"].tap()
+        button("More for two.example.com").hit(); keep("Host menu"); button("Delete").hit(); alerts.buttons["Delete"].hit()
         eventually("The second host is deleted") { try savedList("hosts").count == 1 }
-        open("Hosts"); row("Lab").swipeLeft(); button("Delete").tap(); app.alerts.buttons["Delete"].tap()
+        open("Hosts"); chooseDelete("Lab"); alerts.buttons["Delete"].hit()
         eventually("The group is deleted and its host stays") { try savedList("groups").isEmpty && savedList("hosts").count == 1 && savedList("hosts")[0]["groupID"] == nil }
 
         // Search and sort.
         let search = app.searchFields.firstMatch
-        if !search.isHittable { app.swipeDown() }
-        search.tap(); search.typeText("nothing"); XCTAssertFalse(has("Test box", timeout: 1))
+        if !search.isHittable, !isMac { app.swipeDown() }
+        search.hit(); search.typeText("nothing"); XCTAssertFalse(has("Test box", timeout: 1))
     }
 
     func testKeychain() throws {
         try start(TestVault())
         open("Keychain")
-        plus().tap(); button("Generate Key").tap(); button("Generate").tap()
-        XCTAssertTrue(has("ssh-ed25519 "), "The public key isn't shown"); button("Done").tap()
+        plus().hit(); button("Generate Key").hit(); button("Generate").hit()
+        XCTAssertTrue(has("ssh-ed25519 "), "The public key isn't shown"); button("Done").hit()
         eventually("The key is saved") { try savedList("keys").count == 1 }
-        plus().tap(); button("New Identity").tap(); type("Deploy", into: "Label"); type("deploy", into: "Username"); type("made-up", into: "Password"); button("Save").tap(); noSavedPassword()
+        plus().hit(); button("New Identity").hit(); type("Deploy", into: "Label"); type("deploy", into: "Username"); type("made-up", into: "Password"); button("Save").hit(); noSavedPassword()
         eventually("The identity is saved") { try savedList("identities").count == 1 }
-        plus().tap(); button("Paste Key").tap(); app.textViews.firstMatch.tap(); app.textViews.firstMatch.typeText("this is not a key"); button("Save").tap()
+        plus().hit(); button("Paste Key").hit(); app.textViews.firstMatch.hit(); app.textViews.firstMatch.typeText("this is not a key"); button("Save").hit()
         keep("Paste Key problem"); XCTAssertEqual(try savedList("keys").count, 1, "Text that isn't a key was saved")
-        close().tap()
-        row("Deploy").swipeLeft(); button("Delete").tap(); app.alerts.buttons["Delete"].tap()
-        row("key").swipeLeft(); button("Delete").tap(); app.alerts.buttons["Delete"].tap()
+        close().hit()
+        chooseDelete("Deploy"); alerts.buttons["Delete"].hit()
+        chooseDelete("key"); alerts.buttons["Delete"].hit()
         eventually("Both are deleted") { try savedList("keys").isEmpty && savedList("identities").isEmpty }
     }
 
     func testSnippetsForwardsKnownHosts() throws {
         try start(.filled())
-        open("Snippets"); plus().tap(); type("Uptime", into: "Name"); app.textViews.firstMatch.tap(); app.textViews.firstMatch.typeText("uptime"); button("Save").tap()
+        open("Snippets"); plus().hit(); type("Uptime", into: "Name"); app.textViews.firstMatch.hit(); app.textViews.firstMatch.typeText("uptime"); button("Save").hit()
         eventually("The snippet is saved") { try savedList("snippets").contains { $0["name"] as? String == "Uptime" && $0["script"] as? String == "uptime" } }
-        row("Uptime").swipeLeft(); button("Delete").tap(); app.alerts.buttons["Delete"].tap()
+        chooseDelete("Uptime"); alerts.buttons["Delete"].hit()
         eventually("The snippet is deleted") { try savedList("snippets").count == 2 }
 
-        open("Port Forwarding"); plus().tap(); app.buttons["Remote"].firstMatch.tap(); type("Preview", into: "Label"); pick("Web Server", in: "Host"); check().tap()
+        open("Port Forwarding"); plus().hit(); app.buttons["Remote"].firstMatch.hit(); type("Preview", into: "Label"); pick("Web Server", in: "Host"); check().hit()
         eventually("The rule is saved") { try savedList("forwards").contains { $0["label"] as? String == "Preview" && $0["kind"] as? String == "Remote" } }
-        row("Preview").swipeLeft(); button("Delete").tap(); app.alerts.buttons["Delete"].tap()
+        chooseDelete("Preview"); alerts.buttons["Delete"].hit()
         eventually("The rule is deleted") { try savedList("forwards").count == 2 }
 
-        open("Known Hosts"); button("Edit").tap(); button("Delete web.example.com:22").tap(); app.alerts.buttons["Delete"].tap()
+        open("Known Hosts"); button("Edit").hit(); button("Delete web.example.com:22").hit(); alerts.buttons["Delete"].hit()
         eventually("The known host is deleted") { try savedList("knownHosts").isEmpty }
     }
 
     func testEverySettingIsKept() throws {
         try start(.filled())
         open("Settings")
-        button("Glass").tap(); button("Dark").tap()
+        button("Glass").hit(); button("Dark").hit()
         pick("Dracula", in: "Theme"); pick("vt100", in: "Emulation Type")
         flip("Use Bright Colors for Bold Text")
-        scroll(to: { app.buttons["Increment"].firstMatch }, "Back Buffer").tap()
+        scroll(to: { app.buttons["Increment"].firstMatch }, "Back Buffer").hit()
         pick("Sound", in: "Bell")
         flip("Pinch to Zoom"); flip("Prevent Sleeping")
         pick("After 5 min", in: "Automatically lock")
@@ -105,19 +105,19 @@ final class WalkTests: ScreenTestCase {
         try start(.filled())
         open("Settings"); flip("Use PIN Code")
         func fill(_ a: String, _ b: String) {
-            let f = app.alerts.secureTextFields
+            let f = alerts.secureTextFields
             XCTAssertTrue(f.firstMatch.waitForExistence(timeout: 5))
-            f.element(boundBy: 0).tap(); f.element(boundBy: 0).typeText(a); f.element(boundBy: 1).tap(); f.element(boundBy: 1).typeText(b); app.alerts.buttons["Save"].tap()
+            f.element(boundBy: 0).hit(); f.element(boundBy: 0).typeText(a); f.element(boundBy: 1).hit(); f.element(boundBy: 1).typeText(b); alerts.buttons["Save"].hit()
         }
         fill("2468", "2469")
-        XCTAssertTrue(app.alerts["PIN not set"].waitForExistence(timeout: 5), "Two different PINs were accepted"); button("OK").tap()
+        XCTAssertTrue(asks("PIN not set"), "Two different PINs were accepted"); button("OK").hit()
         flip("Use PIN Code"); fill("2468", "2468"); noSavedPassword()
         eventually("The PIN is on") { try savedSetting("usePIN") as? Bool == true }
         try start()
         XCTAssertTrue(has("NET SSH is locked")); keep("Locked")
         let pin = app.secureTextFields.firstMatch
-        pin.tap(); pin.typeText("1111"); XCTAssertTrue(has("Wrong PIN. 4 attempts left.")); keep("Wrong PIN")
-        pin.tap(); pin.typeText("2468")
+        pin.hit(); pin.typeText("1111"); XCTAssertTrue(has("Wrong PIN. 4 attempts left.")); keep("Wrong PIN")
+        pin.hit(); pin.typeText("2468")
         eventually("The right PIN opens the app") { !app.staticTexts["NET SSH is locked"].exists }
         openGroup("Production"); XCTAssertTrue(has("Web Server"))
     }
@@ -147,7 +147,7 @@ final class WalkTests: ScreenTestCase {
         for (k, v) in try XCTUnwrap(before["settings"] as? [String: NSObject]) { XCTAssertEqual(settings[k], v, k) }
     }
 
-    private func menu(_ host: String, _ item: String) { row(host).press(forDuration: 1.2); button(item).tap() }
+    private func menu(_ host: String, _ item: String) { row(host).openMenu(); button(item).hit() }
 }
 
 enum VaultFrom10 {

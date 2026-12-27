@@ -6,8 +6,10 @@ final class PictureTests: ScreenTestCase {
     func testSolidDark() throws { try walk("iOS 27", "Dark") }
     func testGlassLight() throws { try walk("Liquid Glass", "Light") }
     func testGlassDark() throws { try walk("Liquid Glass", "Dark") }
+    #if !targetEnvironment(macCatalyst)   // a Mac has no text size setting for these apps
     func testSolidLightLargeText() throws { try walk("iOS 27", "Light", Self.largest) }
     func testGlassDarkLargeText() throws { try walk("Liquid Glass", "Dark", Self.largest) }
+    #endif
 
     /// Every page while there is nothing in the app yet.
     func testEmpty() throws {
@@ -34,27 +36,27 @@ final class PictureTests: ScreenTestCase {
         func shots(_ name: String, _ n: Int) { for i in 1...n { shot("\(name) \(i)"); if i < n { swipeUpInForm() } } }
         let long = textSize == nil ? 1 : 2
 
-        if !split { open("Hosts"); button("Other pages").tap(); shot("Other pages"); item("Logs").tap() }
+        if !split { open("Hosts"); button("Other pages").hit(); shot("Other pages"); item("Logs").hit() }
         open("Hosts"); shots("Hosts", long); openGroup("Production"); shot("Group")
-        plus().tap(); shots("New Host", long); moreOptions(); shots("New Host more", 2 * long); close().tap()
-        editFirstHost(); shots("Edit Host", 2 * long); close().tap()
-        open("Hosts"); row("192.0.2.44").press(forDuration: 1.2); shot("Host menu"); item("Delete").tap(); shot("Delete question"); button("Cancel").tap()
-        openGroup("Production"); row("Web Server").press(forDuration: 1.2); item("Add SSH Key to Server").tap(); shots("Add Key to Server", long); close().tap()
+        plus().hit(); shots("New Host", long); moreOptions(); shots("New Host more", 2 * long); close().hit()
+        editFirstHost(); shots("Edit Host", 2 * long); close().hit()
+        open("Hosts"); row("192.0.2.44").openMenu(); shot("Host menu"); item("Delete").hit(); shot("Delete question"); button("Cancel").hit()
+        openGroup("Production"); row("Web Server").openMenu(); item("Add SSH Key to Server").hit(); shots("Add Key to Server", long); close().hit()
         open("Keychain"); shots("Keychain", long)
         for (item, name) in [("Generate Key", "Generate Key"), ("Paste Key", "Paste Key"), ("New Identity", "New Identity")] {
-            plus().tap(); button(item).tap(); shot(name); close().tap()
+            plus().hit(); button(item).hit(); shot(name); close().hit()
         }
-        open("Port Forwarding"); shot("Port Forwarding"); row("Database").tap(); shots("Port forward", long); close().tap(); row("Database").tap()
-        app.buttons["Dynamic"].firstMatch.tap(); shot("Port forward dynamic"); close().tap()
-        open("Snippets"); shot("Snippets"); row("Disk usage").tap(); shot("Snippet"); close().tap()
-        open("Known Hosts"); button("Edit").tap(); shot("Known Hosts")
+        open("Port Forwarding"); shot("Port Forwarding"); row("Database").hit(); shots("Port forward", long); close().hit(); row("Database").hit()
+        app.buttons["Dynamic"].firstMatch.hit(); shot("Port forward dynamic"); close().hit()
+        open("Snippets"); shot("Snippets"); row("Disk usage").hit(); shot("Snippet"); close().hit()
+        open("Known Hosts"); button("Edit").hit(); shot("Known Hosts")
         open("Logs"); shot("Logs")
         open("Connections"); shot("Connections")
-        type("bad!name", into: "ssh user@hostname -p port"); button("CONNECT").tap(); shot("Quick Connect problem"); button("OK").tap()
+        type("bad!name", into: "ssh user@hostname -p port"); button("CONNECT").hit(); shot("Quick Connect problem"); button("OK").hit()
         if !split { open("Profile"); shots("Profile", long) }
         open("Sync"); shots("Sync", long)
         open("Settings"); shots("Settings", 3 * long)
     }
 
-    private func editFirstHost() { openGroup("Production"); row("Web Server").press(forDuration: 1.2); item("Edit").tap(); _ = app.navigationBars["Edit Host"].waitForExistence(timeout: 5) }
+    private func editFirstHost() { openGroup("Production"); row("Web Server").openMenu(); item("Edit").hit(); _ = isOpen("Edit Host", timeout: 5) }
 }

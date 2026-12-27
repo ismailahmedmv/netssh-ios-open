@@ -12,13 +12,14 @@ permissions:
   contents: read
 
 concurrency:
-  group: apple-screens-${{ github.ref }}
+  # While fixing the Mac tests, a commit marked (Mac tests) runs only those and leaves the iPhone and iPad run alone.
+  group: apple-screens-${{ github.ref }}-${{ contains(github.event.head_commit.message, '(Mac tests)') && 'mac' || 'all' }}
   cancel-in-progress: true
 
 jobs:
   build-iphone:
     name: build iphone   # for iPad too
-    if: ${{ !github.event.repository.private }}
+    if: ${{ !github.event.repository.private && !contains(github.event.head_commit.message, '(Mac tests)') }}
     runs-on: xcode-27
     timeout-minutes: 60
     env:

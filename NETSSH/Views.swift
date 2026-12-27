@@ -120,6 +120,14 @@ extension View {
     }
 }
 
+extension View {
+    /// Delete for a row: by swiping, and in its menu, because a mouse can't swipe. `delete` must only ask (see deleteQuestion).
+    func deleteActions(_ delete: @escaping () -> Void) -> some View {
+        swipeActions { Button("Delete", action: delete).tint(.red) }
+            .contextMenu { Button("Delete", systemImage: "trash", role: .destructive, action: delete) }
+    }
+}
+
 struct RootView: View {
     @EnvironmentObject var sessions: Sessions
     @Environment(\.horizontalSizeClass) var sizeClass
@@ -621,9 +629,9 @@ struct HostTerminalOptions: View {
             Section("Environment variables") {
                 ForEach(host.env.keys.sorted(), id: \.self) { k in
                     Text("\(k)=\(host.env[k] ?? "")").font(.system(.body, design: .monospaced))
-                        .swipeActions { Button("Delete") {
+                        .deleteActions {
                             deleting = PendingDelete(title: "Delete variable “\(k)”?", message: "It is removed when you save the host.") { host.env[k] = nil }
-                        }.tint(.red) }
+                        }
                 }
                 HStack { TextField("NAME", text: $newEnv.name).textInputAutocapitalization(.characters); TextField("value", text: $newEnv.value)
                     Button("Add") { if !newEnv.name.isEmpty { host.env[newEnv.name] = newEnv.value; newEnv = NewVariable() } } }
@@ -658,7 +666,8 @@ struct KeychainView: View {
                     }
                     .glassRow()
                     .contextMenu { Button("Add to Server", systemImage: "arrow.up.to.line") { installKey = k }
-                                   Button("Copy public key") { UIPasteboard.general.string = k.publicLine } }
+                                   Button("Copy public key") { UIPasteboard.general.string = k.publicLine }
+                                   Button("Delete", systemImage: "trash", role: .destructive) { askDelete(k) } }
                     .swipeActions { Button("Delete") { askDelete(k) }.tint(.red)
                                     Button("Add to Server") { installKey = k }.tint(.green) }
                 }
@@ -666,9 +675,9 @@ struct KeychainView: View {
             Section("Identities") {
                 ForEach(v.identities) { i in
                     Label("\(i.label) · \(i.username)", systemImage: "person.fill")
-                        .swipeActions { Button("Delete") {
+                        .deleteActions {
                             deleting = PendingDelete(title: "Delete identity “\(i.label)”?") { v.identities.removeAll { $0.id == i.id } }
-                        }.tint(.red) }
+                        }
                         .glassRow()
                 }
             }
@@ -811,9 +820,9 @@ struct SnippetsView: View {
                 VStack(alignment: .leading) { Text(s.name); Text(s.script).font(.system(.caption, design: .monospaced)).foregroundStyle(.secondary).lineLimit(1) }
                     .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())   // the whole row, not only the text
                     .onTapGesture { editing = s }.accessibilityAddTraits(.isButton)
-                    .swipeActions { Button("Delete") {
+                    .deleteActions {
                         deleting = PendingDelete(title: "Delete snippet “\(s.name)”?") { v.snippets.removeAll { $0.id == s.id } }
-                    }.tint(.red) }
+                    }
                     .glassRow()
             }
         }
@@ -868,7 +877,7 @@ struct ForwardsView: View {
                     }
                     .contentShape(Rectangle())
                     .onTapGesture { editing = f }.accessibilityElement(children: .combine).accessibilityAddTraits(.isButton)
-                    .swipeActions { Button("Delete") { deleting = PendingDelete(title: "Delete port forward “\(f.label.isEmpty ? "\(f.kind.rawValue) Rule" : f.label)”?") { v.forwards.removeAll { $0.id == f.id } } }.tint(.red) }
+                    .deleteActions { deleting = PendingDelete(title: "Delete port forward “\(f.label.isEmpty ? "\(f.kind.rawValue) Rule" : f.label)”?") { v.forwards.removeAll { $0.id == f.id } } }
                     .glassRow()
                 }
             } footer: { if !v.forwards.isEmpty { Text(note) } }
@@ -934,7 +943,7 @@ struct KnownHostsView: View {
                     }
                     VStack(alignment: .leading) { Text(k.host); Text("\(k.keyType) · \(k.fingerprint)").font(.caption2.monospaced()).foregroundStyle(.secondary) }
                 }
-                .swipeActions { Button("Delete") { askDelete(k) }.tint(.red) }
+                .deleteActions { askDelete(k) }
                 .glassRow()
             }
         }
@@ -990,6 +999,7 @@ struct ConnectionsView: View {
                                 .foregroundStyle(SwiftUI.Color.primary)
                         }
                         .swipeActions { Button("Close", role: .destructive) { sessions.close(s) } }
+                        .contextMenu { Button("Close Session", systemImage: "xmark", role: .destructive) { sessions.close(s) } }
                         .glassRow()
                     }
                 }

@@ -194,7 +194,7 @@ class ScreenTestCase: XCTestCase {
         }
         let s = scroll(to: { app.switches[name].firstMatch }, name, file: file, line: line)
         let inner = s.switches.firstMatch
-        if inner.exists { inner.hit() } else { s.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).hit() }
+        if inner.exists { inner.hit() } else { s.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap() }
     }
     /// Opens a picker that is shown as a menu, and picks a value.
     func pick(_ value: String, in name: String, file: StaticString = #filePath, line: UInt = #line) {

@@ -17,6 +17,7 @@ screenshots-raw/
 rel/
 ConnectionTests/.build/
 build-ci/
+build-ui/
 __pycache__/
 
 # your own key for crash reports

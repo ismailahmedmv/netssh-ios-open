@@ -1,0 +1,55 @@
+name: Screens on iPhone, iPad and Mac
+
+# Opens every screen in a simulator and on a Mac, takes pictures, tests signing in, files and port forwarding against a throwaway
+# SSH server on the same machine, and taps at random. GitHub's standard Macs, free for public repositories. Nothing is signed for
+# a store or uploaded, and no secrets are used. The pictures show made-up hosts only.
+on:
+  workflow_dispatch:
+  push:
+    branches: [claude/project-thread-uliaw1]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: apple-screens-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  screens:
+    name: ${{ matrix.device }} ${{ matrix.part }}
+    if: ${{ !github.event.repository.private }}
+    runs-on: xcode-27
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      max-parallel: 5
+      matrix:
+        device: [iphone, ipad]
+        part: [pictures, checks, core, random]
+        include:
+          - { device: mac, part: pictures }
+          - { device: mac, part: checks }
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install XcodeGen
+        run: |
+          curl -sSfL -o "$RUNNER_TEMP/xcodegen.zip" "https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip"
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP/xcodegen"
+          echo "XCODEGEN=$RUNNER_TEMP/xcodegen/xcodegen/bin/xcodegen" >> "$GITHUB_ENV"
+      - name: Keep the tests away from the live sync service
+        run: |
+          host=$(grep -oE "[a-z]+\.supabase\.co" NETSSH/Sync.swift | head -1)
+          echo "127.0.0.1 ${host:?}" | sudo tee -a /etc/hosts > /dev/null
+      - name: Run
+        run: scripts/ui-tests.sh ${{ matrix.device }} ${{ matrix.part }}
+      - name: Keep the pictures and logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.device }}-${{ matrix.part }}
+          path: build-ui/
+          if-no-files-found: ignore
+          retention-days: 14

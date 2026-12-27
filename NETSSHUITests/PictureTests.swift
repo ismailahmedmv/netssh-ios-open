@@ -1,0 +1,59 @@
+import XCTest
+
+/// A picture of every screen, in both styles, light and dark, with normal and with the largest text.
+final class PictureTests: ScreenTestCase {
+    func testSolidLight() throws { try walk("iOS 27", "Light") }
+    func testSolidDark() throws { try walk("iOS 27", "Dark") }
+    func testGlassLight() throws { try walk("Liquid Glass", "Light") }
+    func testGlassDark() throws { try walk("Liquid Glass", "Dark") }
+    func testSolidLightLargeText() throws { try walk("iOS 27", "Light", Self.largest) }
+    func testGlassDarkLargeText() throws { try walk("Liquid Glass", "Dark", Self.largest) }
+
+    /// Every page while there is nothing in the app yet.
+    func testEmpty() throws {
+        try start(TestVault())
+        for page in Self.pages + ["Connections"] { open(page); keep("empty \(page)") }
+    }
+
+    #if !targetEnvironment(macCatalyst)
+    /// iPad held upright, and iPhone on its side.
+    func testTurned() throws {
+        try start(.filled())
+        XCUIDevice.shared.orientation = split ? .portrait : .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        for page in ["Hosts", "Keychain", "Settings"] { open(page); keep("turned \(page)") }
+        open("Hosts"); editFirstHost(); keep("turned Edit Host")
+    }
+    #endif
+
+    private func walk(_ style: String, _ appearance: String, _ textSize: String? = nil) throws {
+        continueAfterFailure = true   // one screen that doesn't open must not cost the pictures of the rest
+        try start(.filled(style: style, appearance: appearance), textSize: textSize)
+        let set = "\(style == "iOS 27" ? "Solid" : "Glass") \(appearance)\(textSize == nil ? "" : " large")"
+        func shot(_ name: String) { RunLoop.current.run(until: Date() + 0.4); keep("\(set) - \(name)") }
+        func shots(_ name: String, _ n: Int) { for i in 1...n { shot("\(name) \(i)"); if i < n { swipeUpInForm() } } }
+        let long = textSize == nil ? 1 : 2
+
+        if !split { open("Hosts"); app.navigationBars.buttons.element(boundBy: 0).tap(); shot("Vaults") }
+        open("Hosts"); shots("Hosts", long)
+        open("Hosts"); editFirstHost(); shots("Edit Host", 3 * long); close().tap()
+        open("Hosts"); row("192.0.2.44").press(forDuration: 1.2); shot("Host menu"); button("Delete").tap(); shot("Delete question"); button("Cancel").tap()
+        open("Hosts"); row("Web Server").press(forDuration: 1.2); button("Add SSH Key to Server").tap(); shots("Add Key to Server", long); close().tap()
+        open("Keychain"); shots("Keychain", long)
+        for (item, name) in [("Generate Key", "Generate Key"), ("Paste Key", "Paste Key"), ("New Identity", "New Identity")] {
+            plus().tap(); button(item).tap(); shot(name); close().tap()
+        }
+        open("Port Forwarding"); shot("Port Forwarding"); row("Database").tap(); shots("Port forward", long)
+        app.buttons["Dynamic"].firstMatch.tap(); shot("Port forward dynamic"); close().tap()
+        open("Snippets"); shot("Snippets"); row("Disk usage").tap(); shot("Snippet"); close().tap()
+        open("Known Hosts"); button("Edit").tap(); shot("Known Hosts")
+        open("Logs"); shot("Logs")
+        open("Connections"); shot("Connections")
+        type("two words", into: "ssh user@hostname -p port"); button("CONNECT").tap(); shot("Quick Connect problem"); button("OK").tap()
+        if !split { open("Profile"); shots("Profile", long) }
+        open("Sync"); shots("Sync", long)
+        open("Settings"); shots("Settings", 3 * long)
+    }
+
+    private func editFirstHost() { row("Web Server").press(forDuration: 1.2); button("Edit").tap(); _ = app.navigationBars["Edit Host"].waitForExistence(timeout: 5) }
+}

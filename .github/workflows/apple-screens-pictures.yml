@@ -1,4 +1,4 @@
-name: iPhone pictures once more
+name: iPhone pictures and checks once more
 
 # Opens every screen in a simulator and on a Mac, takes pictures, tests signing in, files and port forwarding against a throwaway
 # SSH server on the same machine, and taps at random. GitHub's standard Macs, free for public repositories. Nothing is signed for
@@ -29,7 +29,7 @@ jobs:
       max-parallel: 5
       matrix:
         device: [iphone]
-        part: [pictures]
+        part: [pictures, checks]
     steps: &screens
       - uses: actions/checkout@v7
         with:

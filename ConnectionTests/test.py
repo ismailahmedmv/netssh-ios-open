@@ -328,6 +328,7 @@ def test_why():
     def why(host, port): return subprocess.run([PROBE, "why", host, str(port)], capture_output=True, text=True, timeout=100).stdout.strip()
     r = why("127.0.0.1", free_port()); check("Why: nothing listens", r == "Connection refused. Is SSH running on that port?", r)
     r = why("nothing.invalid", 22); check("Why: no such address", r == "Could not find a server with this address. Check the address and your internet connection.", r)
+    r = subprocess.run([PROBE, "slow"], capture_output=True, text=True).stdout.splitlines(); check("Why: too slow, or not allowed", r == ["The server took too long to answer. Try again.", "The server doesn't allow this for your user."], r)
     closes = socket.create_server(("127.0.0.1", 0)); threading.Thread(target=lambda: closes.accept()[0].close(), daemon=True).start()
     r = why("127.0.0.1", closes.getsockname()[1]); check("Why: the server hangs up", r == "The server closed the connection.", r)
     if sys.platform != "linux": return   # only there a full queue makes a server silent

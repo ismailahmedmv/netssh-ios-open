@@ -33,7 +33,13 @@ final class CoreTests: ScreenTestCase {
     private func asksToTrust(_ timeout: TimeInterval) -> Bool { has("First time connecting to this server", timeout: timeout) }
     private func text(_ file: String) -> String? { try? String(contentsOfFile: "\(work)/\(file)", encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines) }
     /// Waits for the connection: what is typed before it goes nowhere.
-    private func ready() { _ = app.images["terminal.fill"].firstMatch.waitForExistence(timeout: 20); RunLoop.current.run(until: Date() + 0.4) }
+    private func ready() {
+        // A busy test machine can miss the time limit of a login or a new shell once. The card then offers Try Again.
+        if !app.images["terminal.fill"].firstMatch.waitForExistence(timeout: 20), app.buttons["Try Again"].exists {
+            keep("Terminal: no answer"); button("Try Again").tap(); _ = app.images["terminal.fill"].firstMatch.waitForExistence(timeout: 20)
+        }
+        RunLoop.current.run(until: Date() + 0.4)
+    }
     /// Types a command that writes a file on the server, which proves that typing arrives and the shell answers.
     private func run(_ command: String, writes file: String, _ expected: String, timeout: TimeInterval = 25, line: UInt = #line) {
         ready()

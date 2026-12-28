@@ -83,6 +83,13 @@ enum SSHError: LocalizedError {
             default: break
             }
         }
+        if let e = error as? CitadelError {
+            switch e {
+            case .channelCreationFailed: return "The server took too long to answer. Try again."
+            case .channelFailure: return "The server doesn't allow this for your user."
+            default: break
+            }
+        }
         let d = String(describing: error)
         if d.localizedCaseInsensitiveContains("timeout") || d.contains("timedOut") { return noAnswer }
         if d.contains("Disconnected") || d.contains("tcpShutdown") { return "The server closed the connection." }

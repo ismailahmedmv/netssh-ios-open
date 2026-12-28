@@ -7,6 +7,7 @@ import Foundation
 // Probe key <file> [passphrase]                 prints the public key line of a private key
 // Probe signin                                 see SignInTest.swift
 // Probe duration <seconds>                      prints the time as a user reads it
+// Probe slow                                    what a user reads when the server is too slow, or refuses a terminal
 // Probe why <host> <port>                      why this server can't be reached, as a user reads it
 // Probe connect <port> <key file> <jump port or 0> <keep-alive seconds or 0>
 //   Then one command per line on stdin: "start Local 127.0.0.1 8080 127.0.0.1 80" (address "-" = empty), "stop <n>",
@@ -36,6 +37,7 @@ if args[1] == "key" {
 }
 
 if args[1] == "duration" { print(SessionEnd.duration(Double(args[2])!)); exit(0) }
+if args[1] == "slow" { print(SSHError.friendly(CitadelError.channelCreationFailed)); print(SSHError.friendly(CitadelError.channelFailure)); exit(0) }
 if args[1] == "why" {
     do { _ = try await HostKeyProbe.fetch(host: args[2], port: Int(args[3])!, through: nil); print("connected") } catch { print(SSHError.friendly(error)) }
     exit(0)

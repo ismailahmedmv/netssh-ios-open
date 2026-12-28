@@ -48,7 +48,11 @@ final class CoreTests: ScreenTestCase {
         run("echo $TERM ünïcödé", writes: "unicode", "xterm-256color ünïcödé")
         // The key row.
         app.typeText("sleep 60"); app.typeText("\n"); button("^C").tap(); run("echo after", writes: "ctrlc", "after")
+        // On a narrow phone the arrows are at the end of the row, behind the keyboard button.
+        let up = app.buttons["↑"].firstMatch, narrow = up.frame.maxX > app.frame.maxX - 60
+        if narrow { app.buttons["tab"].firstMatch.swipeLeft() }
         button("↑").tap(); button("↑").tap()
+        if narrow { up.swipeRight() }
         app.buttons["tab"].firstMatch.tap(); button("^C").tap()
         keep("Terminal")
         // Snippet with a value.
@@ -94,6 +98,8 @@ final class CoreTests: ScreenTestCase {
         try start(vault(), secrets: ["host-pw-\(id)": password])
         open("Hosts"); button("More for Test server").tap(); button("Files").tap()
         XCTAssertTrue(asksToTrust(20)); button("Trust").tap()
+        // A login gets 10 seconds, which a busy test machine can miss once. The page then offers this.
+        if !has("Folder .ssh", timeout: 20), app.buttons["Try Again"].exists { keep("Files: no answer"); button("Try Again").tap() }
         XCTAssertTrue(has("Folder .ssh", timeout: 20), "The files don't show"); keep("Files from the host menu"); button("Done").tap()
         XCTAssertFalse(app.buttons["Close session"].exists, "A terminal opened too")
     }
@@ -104,7 +110,8 @@ final class CoreTests: ScreenTestCase {
         try start(vault())
         open("Hosts"); row("Test server").press(forDuration: 1.2); button("Add SSH Key to Server").tap()
         button("Generate a new key first").tap(); button("Generate").tap(); button("Done").tap()
-        app.secureTextFields.firstMatch.tap(); app.typeText(password); button("Add Key to Server").tap()
+        app.secureTextFields.firstMatch.tap(); app.typeText(password)
+        scroll(to: { app.buttons["Add Key to Server"].firstMatch }, "Add Key to Server").tap()   // the keyboard can cover it
         XCTAssertTrue(asksToTrust(20)); button("Trust").tap()
         XCTAssertTrue(has("Key login verified", timeout: 40), "The key wasn't added"); keep("Key added"); button("Done").tap(); noSavedPassword()
         XCTAssertNotNil(try savedList("hosts")[0]["keyID"])

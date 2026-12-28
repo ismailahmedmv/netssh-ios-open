@@ -125,7 +125,8 @@ struct SFTPView: View {
             .navigationBarTitleDisplayMode(.inline)
             .safeAreaInset(edge: .top) {
                 Text(m.path).font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(1).truncationMode(.head)
-                    .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal).padding(.bottom, 4)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal).padding(.vertical, 4)
+                    .background(.bar)   // the list scrolls behind it
             }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Done") { m.closeWhenIdle(); dismiss() }   // an upload that is still running finishes first

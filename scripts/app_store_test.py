@@ -26,6 +26,8 @@ class Apple(http.server.BaseHTTPRequestHandler):
         if url.path == "/v1/apps/6841835588/appStoreVersions":
             assert query["filter[platform]"] == "IOS"
             return self.answer({"data": s.versions})
+        if url.path == "/v1/apps/6841835588":
+            return self.answer({"data": {"attributes": {"primaryLocale": "en-GB"}}})
         if url.path == "/v1/reviewSubmissions":
             assert query["filter[app]"] == "6841835588" and query["filter[platform]"] == "IOS"
             return self.answer({"data": [r for r in s.reviews if r["attributes"]["state"] in query["filter[state]"].split(",")]})
@@ -36,7 +38,7 @@ class Apple(http.server.BaseHTTPRequestHandler):
             state = s.builds.pop(0) if len(s.builds) > 1 else s.builds[0]
             return self.answer({"data": [{"id": "b1", "attributes": {"processingState": state, "buildAudienceType": s.audience, "usesNonExemptEncryption": s.encryption}}] if state else []})
         if url.path.endswith("/appStoreVersionLocalizations"):
-            return self.answer({"data": [{"id": "en"}, {"id": "dv"}]})
+            return self.answer({"data": [{"id": i, "attributes": {"locale": i, "whatsNew": t}} for i, t in s.texts.items()]})
         self.answer({"errors": [{"detail": "unknown path"}]}, 404)
 
     def write(self):
@@ -58,6 +60,7 @@ class AppStore(unittest.TestCase):
         self.apple = s = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Apple)
         s.versions, s.reviews, s.items, s.writes = [version("old", "1.1", "READY_FOR_DISTRIBUTION")], [], [], []
         s.builds, s.audience, s.encryption, s.refuse = ["VALID"], "APP_STORE_ELIGIBLE", False, None
+        s.texts = {"en-GB": "From a broken run", "de": None, "fr": "Une nouvelle liste."}
         threading.Thread(target=s.serve_forever, daemon=True).start()
         self.addCleanup(s.server_close)
         self.addCleanup(s.shutdown)
@@ -87,7 +90,7 @@ class AppStore(unittest.TestCase):
             ("POST", "/v1/appStoreVersions", {"type": "appStoreVersions", "attributes": {"platform": "IOS", "versionString": "1.2", "releaseType": "AFTER_APPROVAL"}, "relationships": app}),
             ("PATCH", "/v1/appStoreVersions/new", {"type": "appStoreVersions", "id": "new", "attributes": {"releaseType": "AFTER_APPROVAL"},
                                                    "relationships": {"build": {"data": {"type": "builds", "id": "b1"}}}}),
-            text("en"), text("dv"),
+            text("en-GB"), text("de"),   # the French text is someone's own
             ("POST", "/v1/reviewSubmissions", {"type": "reviewSubmissions", "attributes": {"platform": "IOS"}, "relationships": app}),
             ("POST", "/v1/reviewSubmissionItems", {"type": "reviewSubmissionItems", "relationships": {
                 "reviewSubmission": {"data": {"type": "reviewSubmissions", "id": "r1"}}, "appStoreVersion": {"data": {"type": "appStoreVersions", "id": "new"}}}}),
@@ -100,16 +103,22 @@ class AppStore(unittest.TestCase):
         self.assertEqual(self.apple.writes, [])
 
     def test_leaves_an_unfinished_version_alone(self):
-        for number, state in (("1.0", "REJECTED"), ("1.1", "WAITING_FOR_REVIEW"), ("1.3", "PREPARE_FOR_SUBMISSION"), ("1.2", "REJECTED")):
-            self.apple.versions = [version("v", number, state)]
-            for action in ("look", "submit"):
-                self.stops(state, action)
+        live = version("old", "1.0", "READY_FOR_DISTRIBUTION")
+        for number, state, reason in (("1.0", "REJECTED", "another version that is unfinished"), ("1.1", "WAITING_FOR_REVIEW", "another version"),
+                                      ("1.3", "PREPARE_FOR_SUBMISSION", "another version"), ("1.2", "REJECTED", "can't be sent from here"),
+                                      ("1.10", "READY_FOR_DISTRIBUTION", "had 1.10 already, so 1.2 is too low"), ("1.3", "REPLACED_WITH_NEW_VERSION", "too low")):
+            self.apple.versions = [version("v", number, state), live]
+            self.stops(reason, "look")
+            self.stops(reason, "submit")
+            self.assertNotIn("REJECTED", self.run_it("look").stdout, "the log is public")
+        self.apple.versions = []
+        self.stops("never in this store", "look")
         self.assertEqual(self.apple.writes, [])
 
     def test_leaves_an_open_review_alone(self):
         for state in ("UNRESOLVED_ISSUES", "IN_REVIEW", "WAITING_FOR_REVIEW"):
             self.apple.reviews = [{"id": "r0", "attributes": {"state": state}}]
-            self.stops(state)
+            self.stops("something open")
         self.assertEqual(self.apple.writes, [])
 
     def test_twice_does_no_harm(self):
@@ -134,7 +143,9 @@ class AppStore(unittest.TestCase):
 
     def test_a_first_version_has_no_whats_new(self):
         self.apple.versions = [version("v", "1.2", "PREPARE_FOR_SUBMISSION")]
-        self.assertEqual(self.run_it().returncode, 0)
+        done = self.run_it()
+        self.assertEqual(done.returncode, 0, done.stdout)
+        self.assertIn("that text wasn't used", done.stdout)
         self.assertFalse([w for w in self.apple.writes if "Localizations" in w[1]])
 
     def test_only_a_build_that_apple_finished_and_that_may_go_to_the_store(self):

@@ -62,8 +62,9 @@ fi
 
 plutil -replace destination -string upload options.plist
 if ! export_app options.plist uploaded; then
-  # On a second try Apple may have it already, although the first one ended with an error. The next job checks if that is so.
-  [ "${GITHUB_RUN_ATTEMPT:-1}" -gt 1 ] && grep -qiE "already been used|duplicate bundle version|redundant binary" export.log || why
-  echo "Apple already has this build of the $PLATFORM app from the first try." | tee -a "$SUMMARY"; exit 0
+  # Apple may have it already from an earlier try that ended with an error. For the store, build 12.1 is always the testers' build 12,
+  # so that is fine in a new run as well. The next job checks what Apple has.
+  { [ "${GITHUB_RUN_ATTEMPT:-1}" -gt 1 ] || [ "$INTERNAL" = false ]; } && grep -qiE "already been used|duplicate bundle version|redundant binary" export.log || why
+  echo "Apple already has this build of the $PLATFORM app from an earlier try." | tee -a "$SUMMARY"; exit 0
 fi
 echo "Uploaded the $PLATFORM app to Apple$([ "$INTERNAL" = true ] && echo ", for internal TestFlight testing only")." | tee -a "$SUMMARY"

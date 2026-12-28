@@ -28,16 +28,19 @@ class ScreenTestCase: XCTestCase {
     // MARK: Data
 
     /// The app's own folder in the simulator. A simulator's folders are plain folders on the Mac, so the test can fill them.
-    lazy var container: URL? = findContainer()
+    var container: URL? { Self.found }
+    /// Looked up once per run, after a first start: Xcode installs the app again before a run, and the folder of the earlier one can still be there.
+    private static var found: URL?
     private func findContainer() -> URL? {
         #if targetEnvironment(macCatalyst)
         // Only on a machine that is thrown away afterwards: this is where a real user's data would be.
         return env["NETSSH_THROWAWAY_MAC"] == "yes" ? URL(fileURLWithPath: NSHomeDirectory()) : nil
         #else
         let all = URL(fileURLWithPath: NSHomeDirectory()).deletingLastPathComponent()
-        return (try? FileManager.default.contentsOfDirectory(at: all, includingPropertiesForKeys: nil))?.first {
+        func made(_ u: URL) -> Date { (try? u.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? .distantPast }
+        return (try? FileManager.default.contentsOfDirectory(at: all, includingPropertiesForKeys: [.creationDateKey]))?.filter {
             NSDictionary(contentsOf: $0.appendingPathComponent(".com.apple.mobile_container_manager.metadata.plist"))?["MCMMetadataIdentifier"] as? String == "com.picad.netssh"
-        }
+        }.max { made($0) < made($1) }
         #endif
     }
     var vaultFile: URL { container!.appendingPathComponent("Library/Application Support/vault.json") }
@@ -46,7 +49,7 @@ class ScreenTestCase: XCTestCase {
     func start(_ vault: TestVault? = nil, secrets: [String: String] = [:], textSize: String? = nil) throws {
         app.terminate()
         if let vault {
-            if container == nil, !isMac { app.launch(); app.terminate(); container = findContainer() }
+            if container == nil { if !isMac { app.launch(); app.terminate() }; Self.found = findContainer() }
             _ = try XCTUnwrap(container, "The app's folder wasn't found")
             try FileManager.default.createDirectory(at: vaultFile.deletingLastPathComponent(), withIntermediateDirectories: true)
             try vault.json().write(to: vaultFile)
@@ -348,8 +351,14 @@ struct TestVault {
         try JSONSerialization.data(withJSONObject: ["hosts": hosts, "groups": groups, "keys": keys, "identities": identities, "snippets": snippets,
                                                     "forwards": forwards, "knownHosts": knownHosts, "logs": logs, "settings": settings])
     }
-    static func host(_ label: String, _ address: String, port: Int = 22, user: String = "admin", id: String = UUID().uuidString, _ more: [String: Any] = [:]) -> [String: Any] {
-        ["id": id, "label": label, "hostname": address, "port": port, "username": user, "tags": [String](), "backspaceCtrlH": false, "agentForwarding": false,
+    /// The same ID in every run, because the color of a host's tile comes from it.
+    private static func sameID(_ text: String) -> String {
+        var n: UInt64 = 14_695_981_039_346_656_037
+        for b in text.utf8 { n = (n ^ UInt64(b)) &* 1_099_511_628_211 }
+        return "00000000-0000-4000-8000-" + String(format: "%012llx", n & 0xffff_ffff_ffff)
+    }
+    static func host(_ label: String, _ address: String, port: Int = 22, user: String = "admin", id: String? = nil, _ more: [String: Any] = [:]) -> [String: Any] {
+        ["id": id ?? sameID(label + "\n" + address), "label": label, "hostname": address, "port": port, "username": user, "tags": [String](), "backspaceCtrlH": false, "agentForwarding": false,
          "useMosh": false, "useTelnet": false, "charset": "utf-8", "env": [String: String]()].merging(more) { $1 }
     }
     static let hostID = "6F1C2B8E-1D2A-4C55-9E0B-1A2B3C4D5E60", keyID = "9D8C7B6A-5F4E-4D3C-2B1A-222222222222", groupID = "0B6E9A3C-2F7D-4E1A-8B5C-111111111111"

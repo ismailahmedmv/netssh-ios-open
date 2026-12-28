@@ -184,7 +184,7 @@ class ScreenTestCase: XCTestCase {
     /// behind those buttons counts as "hittable", but a tap there presses the button.
     private var bottom: CGFloat {
         var y = app.frame.maxY - 40
-        if app.keyboards.firstMatch.exists { y = min(y, app.keyboards.firstMatch.frame.minY - 50) }   // the Done button floats above it
+        if app.keyboards.firstMatch.exists { y = min(y, app.keyboards.firstMatch.frame.minY) }
         let tabs = app.tabBars.firstMatch
         if tabs.exists, tabs.isHittable, tabs.frame.minY > app.frame.height / 2 { y = min(y, tabs.frame.minY) }
         for b in ["Save and Connect", "Save"].map({ app.buttons[$0].firstMatch }) where b.exists && b.frame.minY > app.frame.height * 0.3 { y = min(y, b.frame.minY) }

@@ -476,7 +476,7 @@ struct HostEditor: View {
     @State var installKey = false
     enum Auth: Hashable { case password, key }
     enum KeySheet: Identifiable { case generate, paste; var id: Int { hashValue } }
-    enum F: Hashable { case host, user, pass }
+    enum F: Hashable { case host, user, pass, name, port, tags }
     @FocusState var focus: F?
 
     var keyTitle: String { v.key(host.keyID).map { "\($0.label) (\($0.type))" } ?? "Choose a key" }
@@ -548,7 +548,6 @@ struct HostEditor: View {
                 }
             }
             .scrollDismissesKeyboard(Platform.isMac ? .never : .immediately)
-            .toolbar { if !Platform.isMac { ToolbarItemGroup(placement: .keyboard) { Spacer(); Button("Done") { focus = nil } } } }
             .alert("Check this host", isPresented: Binding(get: { invalid != nil }, set: { if !$0 { invalid = nil } })) { Button("OK") {} } message: { Text(invalid ?? "") }
             .netBG().navigationTitle(isNew ? "New Host" : "Edit Host")
             .navigationBarTitleDisplayMode(.inline)
@@ -580,24 +579,30 @@ struct HostEditor: View {
     @State var loaded = false
 
     @ViewBuilder var moreOptions: some View {
-        NamedField(name: "Name") { TextField("Name", text: $host.label, prompt: Text("Same as the address")) }
-        NamedField(name: "Port") { TextField("Port", value: $host.port, format: .number.grouping(.never)).keyboardType(.numberPad) }
+        NamedField(name: "Name") { TextField("Name", text: $host.label, prompt: Text("Same as the address")).focused($focus, equals: .name) }
+        NamedField(name: "Port") { TextField("Port", value: $host.port, format: .number.grouping(.never)).keyboardType(.numberPad).focused($focus, equals: .port) }
         Picker("Group", selection: $host.groupID) { Text("None").tag(UUID?.none); ForEach(v.groups) { Text($0.name).tag(UUID?.some($0.id)) } }
-        NamedField(name: "Tags") { TextField("Tags", text: $tags, prompt: Text("web, production")).textInputAutocapitalization(.never) }
+        NamedField(name: "Tags") { TextField("Tags", text: $tags, prompt: Text("web, production")).textInputAutocapitalization(.never).focused($focus, equals: .tags) }
         Picker("Jump host", selection: $host.jumpHostID) { Text("None").tag(UUID?.none); ForEach(v.hosts.filter { $0.id != host.id }) { Text($0.title).tag(UUID?.some($0.id)) } }
         Picker("Startup snippet", selection: $host.startupSnippetID) { Text("None").tag(UUID?.none); ForEach(v.snippets) { Text($0.name).tag(UUID?.some($0.id)) } }
         Picker("Saved identity", selection: $host.identityID) { Text("None").tag(UUID?.none); ForEach(v.identities) { Text($0.label).tag(UUID?.some($0.id)) } }
         NavigationLink { HostTerminalOptions(host: $host, newEnv: $newEnv) } label: { LabeledContent("Terminal", value: "Charset, Backspace") }
     }
 
+    /// Done is here and not in a bar of the keyboard: iOS puts that bar over these buttons, where it swallows the taps.
     var saveButtons: some View {
-        VStack(spacing: 4) {
-            let connects = isNew || canConnect
+        let connects = isNew || canConnect, typing = focus != nil && !Platform.isMac
+        let empty = host.hostname.trimmingCharacters(in: .whitespaces).isEmpty
+        return VStack(spacing: 4) {
             Button { save(connects: connects) } label: { Text(connects ? "Save and Connect" : "Save").wideLabel() }
-                .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
-            if connects { Button { save(connects: false) } label: { Text("Save only").frame(minHeight: 36) }.buttonStyle(.borderless) }
+                .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction).disabled(empty)
+            if connects || typing {
+                ZStack {
+                    if connects { Button { save(connects: false) } label: { Text("Save only").frame(minHeight: 36) }.disabled(empty) }
+                    if typing { HStack { Spacer(); Button { focus = nil } label: { Text("Done").fontWeight(.semibold).frame(minHeight: 36).padding(.horizontal, 8) } } }
+                }.buttonStyle(.borderless)
+            }
         }
-        .disabled(host.hostname.trimmingCharacters(in: .whitespaces).isEmpty)
         .frame(maxWidth: 500).padding(.horizontal, 16).padding(.vertical, 8).frame(maxWidth: .infinity).background(.bar)
     }
 
@@ -1057,6 +1062,19 @@ enum NetTheme {
     static let panel = SwiftUI.Color(red: 0.133, green: 0.153, blue: 0.239)
 }
 
+/// What the app is doing while it connects. Not behind a question: VoiceOver would read it there.
+private struct ConnectSteps: View {
+    @ObservedObject var questions: ConnectQuestions
+    let log: [String]
+    var body: some View {
+        if !questions.asking {
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(Array(log.enumerated()), id: \.offset) { Text("• " + $1).font(.caption.monospaced()) }
+            }.foregroundStyle(.white).padding().background(.ultraThinMaterial, in: .rect(cornerRadius: 12)).padding()
+        }
+    }
+}
+
 struct TerminalScreen: View {
     @EnvironmentObject var v: Vault
     @EnvironmentObject var sessions: Sessions
@@ -1103,9 +1121,7 @@ struct TerminalScreen: View {
                     SessionEndCard(end: end, keyRefused: session.keyRefused, reconnect: session.reconnect, edit: v.host(session.host.id).map { h in { editing = h } },
                                    addKey: { installKey = true }, close: { sessions.close(session) })
                 } else if !session.connected {
-                    VStack(alignment: .leading, spacing: 4) {
-                        ForEach(Array(session.log.enumerated()), id: \.offset) { Text("• " + $1).font(.caption.monospaced()) }
-                    }.foregroundStyle(.white).padding().background(.ultraThinMaterial, in: .rect(cornerRadius: 12)).padding()
+                    ConnectSteps(questions: session.questions, log: session.log)
                 }
                 VStack { Spacer(); SignInBanner(session: session) }
                     .animation(reduceMotion ? nil : .spring(duration: 0.3), value: session.signInLink)

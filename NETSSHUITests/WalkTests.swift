@@ -10,6 +10,10 @@ final class WalkTests: ScreenTestCase {
         XCTAssertFalse(button("Save and Connect").isEnabled || button("Save only").isEnabled, "An empty host can be saved")
         type("box.example.com", into: "Address"); type("sam", into: "Username"); type("made-up-pass", into: "Password (optional)"); keep("New Host")
         moreOptions(); type("Test box", into: "Name"); type("one, two", into: "Tags"); keep("New Host more options")
+        if app.keyboards.firstMatch.exists {   // Done puts the keyboard away, and Save only works with and without it
+            button("Done").hit(); eventually("The keyboard is gone") { !app.keyboards.firstMatch.exists }
+            field("Name").hit()
+        }
         button("Save only").hit(); noSavedPassword()
         eventually("The host is saved") { try savedList("hosts").count == 1 }
         let h = try savedList("hosts")[0]

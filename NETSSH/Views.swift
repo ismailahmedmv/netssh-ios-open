@@ -1410,7 +1410,7 @@ struct BackupRows: View {
         Button { restoring = true } label: { row("Restore from backup", "Choose a NET SSH backup file", "arrow.counterclockwise") }
     }
     func row(_ title: String, _ note: String, _ icon: String) -> some View {
-        Label { VStack(alignment: .leading) { Text(title); Text(note).font(.caption).foregroundStyle(.secondary) } } icon: { Image(systemName: icon) }
+        Label { VStack(alignment: .leading) { Text(title); Text(note).font(.caption).foregroundStyle(SwiftUI.Color.secondary) } } icon: { Image(systemName: icon) }
     }
     func backupFile() -> URL? {
         guard let d = v.exportBackup() else { return nil }

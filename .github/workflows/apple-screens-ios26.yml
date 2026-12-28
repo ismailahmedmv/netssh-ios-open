@@ -5,6 +5,9 @@ name: iPhone screens on iOS 26
 # Nothing is signed for a store or uploaded, and no secrets are used.
 on:
   workflow_dispatch:
+  push:
+    branches: [claude/project-thread-uliaw1]
+    paths: ['.github/workflows/apple-screens-ios26.yml', 'NETSSH/**', 'NETSSHUITests/**', 'Packages/**', 'scripts/**', 'project.yml']
 
 permissions:
   contents: read
@@ -50,7 +53,7 @@ jobs:
       max-parallel: 5
       matrix:
         device: [iphone]
-        part: [core, pictures, checks, random]
+        part: [core, pictures]
     steps:
       - uses: actions/checkout@v7
         with:

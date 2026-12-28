@@ -5,9 +5,6 @@ name: Screens on iPhone, iPad and Mac
 # a store or uploaded, and no secrets are used. The pictures show made-up hosts only.
 on:
   workflow_dispatch:
-  push:
-    branches: [claude/project-thread-uliaw1]
-    paths: [NETSSH/**, NETSSHUITests/**, Packages/**, scripts/**, project.yml, .github/workflows/apple-screens.yml]
 
 permissions:
   contents: read

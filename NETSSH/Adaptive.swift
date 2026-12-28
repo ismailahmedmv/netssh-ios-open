@@ -93,7 +93,7 @@ struct SplitRootView: View {
 
     func row(_ item: SidebarItem, _ t: String, _ icon: String, _ c: SwiftUI.Color, _ n: Int) -> some View {
         HStack {
-            Image(systemName: icon).foregroundStyle(.white).frame(width: 26, height: 26).background(c, in: .rect(cornerRadius: 6))
+            Image(systemName: icon).font(.system(size: 15)).foregroundStyle(.white).frame(width: 26, height: 26).background(c, in: .rect(cornerRadius: 6))
             Text(t)
             Spacer()
             if n > 0 { Text("\(n)").foregroundStyle(.secondary).font(.callout) }

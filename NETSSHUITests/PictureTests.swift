@@ -40,7 +40,7 @@ final class PictureTests: ScreenTestCase {
         open("Hosts"); shots("Hosts", long); openGroup("Production"); shot("Group")
         plus().hit(); _ = isOpen("New Host", timeout: 10); shots("New Host", long); moreOptions(); shots("New Host more", 2 * long); close().hit()
         editFirstHost(); shots("Edit Host", 2 * long); close().hit()
-        open("Hosts"); row("192.0.2.44").openMenu(); shot("Host menu"); item("Delete").hit(); shot("Delete question"); button("Cancel").hit()
+        open("Hosts"); scroll(to: { app.buttons.matching(NSPredicate(format: "label CONTAINS '192.0.2.44' AND NOT label BEGINSWITH 'More for'")).firstMatch }, "192.0.2.44").openMenu(); shot("Host menu"); item("Delete").hit(); shot("Delete question"); button("Cancel").hit()
         openGroup("Production"); button("More for Web Server").hit(); item("Add SSH Key to Server").hit(); _ = isOpen("Add Key to Server", timeout: 10); shots("Add Key to Server", long); close().hit()
         open("Keychain"); shots("Keychain", long)
         for (item, name) in [("Generate Key", "Generate Key"), ("Paste Key", "Paste Key"), ("New Identity", "New Identity")] {
@@ -52,7 +52,9 @@ final class PictureTests: ScreenTestCase {
         open("Known Hosts"); button("Edit").hit(); shot("Known Hosts")
         open("Logs"); shot("Logs")
         open("Connections"); shot("Connections")
-        type("bad!name", into: "ssh user@hostname -p port"); button("CONNECT").hit(); shot("Quick Connect problem"); button("OK").hit()
+        type("bad!name", into: "ssh user@hostname -p port")
+        eventually("The address is typed") { app.textFields.matching(NSPredicate(format: "value == 'bad!name'")).firstMatch.exists }
+        button("CONNECT").hit(); shot("Quick Connect problem"); button("OK").hit()
         if !split { open("Profile"); shots("Profile", long) }
         open("Sync"); shots("Sync", long)
         open("Settings"); shots("Settings", 3 * long)

@@ -89,7 +89,6 @@ if [ "${GITHUB_ACTIONS:-}" = true ]; then
   (while sleep 30; do
     pid=$(pgrep -x "NET SSH" | tail -1) || continue
     echo "$(date -u +%T) load $(sysctl -n vm.loadavg) app $(ps -o %cpu=,rss= -p "$pid")" >> "$OUT/busy.txt"
-    sample "$pid" 1 -mayDie 2>/dev/null | sed -n '/Call graph/,/Total number/p' | head -70 | sed "s/^/$(date -u +%T) /" > "$OUT/sample-$(($(date +%s) / 30 % 12)).txt" || true
   done) & BUSY=$!
 fi
 xcodebuild test-without-building -xctestrun "$RUN" -destination "$DEST" "${T[@]}" -resultBundlePath "$RESULT" > "$OUT/xcodebuild.log" 2>&1 || fail=1

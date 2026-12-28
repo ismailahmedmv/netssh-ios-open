@@ -50,7 +50,7 @@ final class CoreTests: ScreenTestCase {
         app.typeText("sleep 60"); app.typeText("\n"); button("^C").tap(); run("echo after", writes: "ctrlc", "after")
         // On a narrow phone the arrows are at the end of the row, behind the keyboard button.
         let up = app.buttons["↑"].firstMatch, narrow = up.frame.maxX > app.frame.maxX - 60
-        if narrow { app.buttons["tab"].firstMatch.swipeLeft() }
+        if narrow { app.buttons["^C"].firstMatch.press(forDuration: 0.05, thenDragTo: app.buttons["Paste"].firstMatch) }   // a drag, because a swipe goes on past the arrows
         button("↑").tap(); button("↑").tap()
         if narrow { up.swipeRight() }
         app.buttons["tab"].firstMatch.tap(); button("^C").tap()

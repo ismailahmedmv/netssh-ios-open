@@ -209,6 +209,15 @@ struct HostIcon: View {
     }
 }
 
+/// Next to each other, or below each other with the accessibility text sizes, where a row has no room for both.
+struct RowStack<Content: View>: View {
+    @Environment(\.dynamicTypeSize) private var size
+    @ViewBuilder var content: Content
+    var body: some View {
+        if size.isAccessibilitySize { VStack(alignment: .leading, spacing: 6) { content } } else { HStack { content } }
+    }
+}
+
 /// All hosts, or the ones of a group.
 struct HostsView: View {
     @EnvironmentObject var v: Vault
@@ -340,7 +349,8 @@ struct HostsView: View {
     func groupRow(_ g: HostGroup) -> some View {
         NavigationLink { HostsView(group: g, compact: compact) } label: {
             HStack(spacing: 12) {
-                Image(systemName: "folder.fill").foregroundStyle(.white).frame(width: 36, height: 36).background(.blue, in: .rect(cornerRadius: 9)).accessibilityHidden(true).dynamicTypeSize(.large)
+                Image(systemName: "folder.fill").font(.system(size: 17)).foregroundStyle(.white)   // the tile keeps its size, so its icon must too
+                    .frame(width: 36, height: 36).background(.blue, in: .rect(cornerRadius: 9)).accessibilityHidden(true)
                 VStack(alignment: .leading) {
                     Text(g.name)
                     Text(counted(v.hosts(in: g.id).count, "host", "hosts")).font(.caption).foregroundStyle(.secondary)
@@ -654,7 +664,7 @@ struct KeychainView: View {
         List {
             Section("SSH Keys") {
                 ForEach(v.keys) { k in
-                    HStack {
+                    RowStack {
                         VStack(alignment: .leading) {
                             Label(k.label, systemImage: "key.fill")
                             Text("Key Type: \(k.type)").font(.caption).foregroundStyle(.secondary)
@@ -868,7 +878,7 @@ struct ForwardsView: View {
             Section {
                 ForEach(v.forwards) { f in
                     HStack {
-                        Text(String(f.kind.rawValue.prefix(1))).bold().foregroundStyle(.white).frame(width: 30, height: 30).background(.green, in: .rect(cornerRadius: 7)).dynamicTypeSize(.large)
+                        Text(String(f.kind.rawValue.prefix(1))).font(.system(size: 17, weight: .bold)).foregroundStyle(.white).frame(width: 30, height: 30).background(.green, in: .rect(cornerRadius: 7))
                         VStack(alignment: .leading) {
                             Text(f.label.isEmpty ? "\(f.kind.rawValue) Rule" : f.label)
                             Text(f.summary(host: v.host(f.hostID)?.title ?? "?") + (f.isOn ? "" : " (off)")).font(.caption).foregroundStyle(.secondary)
@@ -959,10 +969,12 @@ struct KnownHostsView: View {
 
 struct LogsView: View {
     @EnvironmentObject var v: Vault
+    @Environment(\.dynamicTypeSize) private var size
     var body: some View {
         List(v.logs) { l in
-            HStack {
-                VStack(alignment: .leading) { Text(l.date, style: .date).font(.caption.bold()); Text(l.date, style: .time).font(.caption2).foregroundStyle(.secondary) }.frame(width: 90, alignment: .leading)
+            RowStack {
+                VStack(alignment: .leading) { Text(l.date, style: .date).font(.caption.bold()); Text(l.date, style: .time).font(.caption2).foregroundStyle(.secondary) }
+                    .frame(width: size.isAccessibilitySize ? nil : 90, alignment: .leading)
                 VStack(alignment: .leading) { Text(l.user.isEmpty ? "—" : l.user).font(.caption); Text(l.device).font(.caption2).foregroundStyle(.secondary) }
                 Spacer()
                 Text(l.hostTitle).font(.caption)
@@ -984,7 +996,7 @@ struct ConnectionsView: View {
     var body: some View {
         List {
             Section {
-                HStack {
+                RowStack {
                     TextField("ssh user@hostname -p port", text: $quick).textInputAutocapitalization(.never).autocorrectionDisabled().onSubmit(go)
                     Button("CONNECT", action: go).font(.caption.bold()).disabled(quick.isEmpty)
                 }

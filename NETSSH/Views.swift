@@ -1014,6 +1014,7 @@ struct ConnectionsView: View {
                 }
             }
         }
+        .scrollDismissesKeyboard(Platform.isMac ? .never : .immediately)   // it covers the tabs
         .alert("Quick Connect", isPresented: Binding(get: { invalid != nil }, set: { if !$0 { invalid = nil } })) { Button("OK") {} } message: { Text(invalid ?? "") }
         .hostForm($newHost, saved: { quick = "" })
         .netBG().navigationTitle("Connections")

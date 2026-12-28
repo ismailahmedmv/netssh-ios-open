@@ -134,9 +134,11 @@ class ScreenTestCase: XCTestCase {
             RunLoop.current.run(until: Date() + 0.4)
             let b = app.buttons.matching(NSPredicate(format: "label == %@", label)).allElementsBoundByIndex
             if let e = b.first(where: { $0.exists && $0.isHittable }) { return e }
-            guard let seen = app.buttons.matching(NSPredicate(format: "label IN %@", ["Keychain", "Files", "Edit", "Add SSH Key to Server", "Install AI Tools…", "Port Forwarding", "Snippets", "Known Hosts"]))
-                .allElementsBoundByIndex.last(where: { $0.exists && $0.isHittable }) else { continue }
-            let from = seen.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            let seen = app.buttons.matching(NSPredicate(format: "label IN %@", ["Keychain", "Files", "Edit", "Add SSH Key to Server", "Install AI Tools…", "Port Forwarding", "Snippets", "Known Hosts"]))
+                .allElementsBoundByIndex.filter { $0.exists && $0.isHittable }
+            // Not the last one: its middle can be below the menu's edge, and a touch there closes the menu.
+            guard let start = seen.dropLast().last ?? seen.last else { continue }
+            let from = start.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
             from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: -220)))
         }
         return button(label, file: file, line: line)
@@ -205,6 +207,11 @@ class ScreenTestCase: XCTestCase {
         let from = min(0.7, bottom / app.frame.height - 0.06), to = max(0.17, from - (app.keyboards.firstMatch.exists ? 0.2 : 0.35))   // not on the keyboard or the buttons above it
         app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: from)).press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: to)))
     }
+    /// Puts the keyboard away, as a person would.
+    private func swipeDownFromTop() {
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.3)).press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.45)))
+        RunLoop.current.run(until: Date() + 1)
+    }
     func flip(_ name: String, file: StaticString = #filePath, line: UInt = #line) {
         if isMac {
             let p = NSPredicate(format: "label == %@ OR title == %@", name, name)
@@ -251,6 +258,7 @@ class ScreenTestCase: XCTestCase {
             keep("missing: \(page)"); XCTFail("“\(page)” isn't in the sidebar", file: file, line: line)
             return
         }
+        if app.keyboards.firstMatch.exists { swipeDownFromTop() }   // it covers the tabs
         let tab = page == "Connections" ? "Connections" : ["Settings", "Sync", "Profile"].contains(page) ? "Profile" : "Hosts"
         find(app.tabBars.buttons.matching(NSPredicate(format: "label == %@", tab)), tab, file: file, line: line).hit()
         for _ in 0..<3 where !app.navigationBars[tab].exists { app.navigationBars.buttons.element(boundBy: 0).hit(); _ = app.navigationBars[tab].waitForExistence(timeout: 2) }

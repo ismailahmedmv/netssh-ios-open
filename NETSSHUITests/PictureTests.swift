@@ -38,10 +38,10 @@ final class PictureTests: ScreenTestCase {
 
         if !split { open("Hosts"); button("Other pages").hit(); shot("Other pages"); item("Logs").hit() }
         open("Hosts"); shots("Hosts", long); openGroup("Production"); shot("Group")
-        plus().hit(); shots("New Host", long); moreOptions(); shots("New Host more", 2 * long); close().hit()
+        plus().hit(); _ = isOpen("New Host", timeout: 10); shots("New Host", long); moreOptions(); shots("New Host more", 2 * long); close().hit()
         editFirstHost(); shots("Edit Host", 2 * long); close().hit()
         open("Hosts"); row("192.0.2.44").openMenu(); shot("Host menu"); item("Delete").hit(); shot("Delete question"); button("Cancel").hit()
-        openGroup("Production"); row("Web Server").openMenu(); item("Add SSH Key to Server").hit(); shots("Add Key to Server", long); close().hit()
+        openGroup("Production"); button("More for Web Server").hit(); item("Add SSH Key to Server").hit(); _ = isOpen("Add Key to Server", timeout: 10); shots("Add Key to Server", long); close().hit()
         open("Keychain"); shots("Keychain", long)
         for (item, name) in [("Generate Key", "Generate Key"), ("Paste Key", "Paste Key"), ("New Identity", "New Identity")] {
             plus().hit(); button(item).hit(); shot(name); close().hit()
@@ -58,5 +58,5 @@ final class PictureTests: ScreenTestCase {
         open("Settings"); shots("Settings", 3 * long)
     }
 
-    private func editFirstHost() { openGroup("Production"); row("Web Server").openMenu(); item("Edit").hit(); _ = isOpen("Edit Host", timeout: 5) }
+    private func editFirstHost() { openGroup("Production"); button("More for Web Server").hit(); item("Edit").hit(); _ = isOpen("Edit Host", timeout: 5) }
 }

@@ -84,7 +84,16 @@ esac
 T=(); for o in "${ONLY[@]}"; do T+=("-only-testing:NETSSHUITests/$o"); done
 fail=0
 RESULT="$OUT/result.xcresult"; rm -rf "$RESULT"
+# Every half minute what the app is busy with, to tell an app that hangs from a machine that stalls.
+if [ "${GITHUB_ACTIONS:-}" = true ]; then
+  (while sleep 30; do
+    pid=$(pgrep -x "NET SSH" | tail -1) || continue
+    echo "$(date -u +%T) load $(sysctl -n vm.loadavg) app $(ps -o %cpu=,rss= -p "$pid")" >> "$OUT/busy.txt"
+    sample "$pid" 1 -mayDie 2>/dev/null | sed -n '/Call graph/,/Total number/p' | head -70 | sed "s/^/$(date -u +%T) /" > "$OUT/sample-$(($(date +%s) / 30 % 12)).txt" || true
+  done) & BUSY=$!
+fi
 xcodebuild test-without-building -xctestrun "$RUN" -destination "$DEST" "${T[@]}" -resultBundlePath "$RESULT" > "$OUT/xcodebuild.log" 2>&1 || fail=1
+[ -z "${BUSY:-}" ] || kill "$BUSY"
 grep -E "^Test Case.*(passed|failed)|error: |Executed [0-9]+ tests|measured \[" "$OUT/xcodebuild.log" | sed -E 's/^.*NETSSHUITests\/([A-Za-z]+\.swift)/\1/' | sort -u | cut -c1-400 | head -150 || true
 [ $fail = 0 ] || tail -3 "$OUT/xcodebuild.log"
 [ "$PART" != core ] || sudo tail -5 "$D/log"

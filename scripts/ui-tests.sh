@@ -92,13 +92,28 @@ if [ "${GITHUB_ACTIONS:-}" = true ]; then
   done) & BUSY=$!
 fi
 xcodebuild test-without-building -xctestrun "$RUN" -destination "$DEST" "${T[@]}" -resultBundlePath "$RESULT" > "$OUT/xcodebuild.log" 2>&1 || fail=1
+# GitHub's Macs stall for minutes at times. Tests that failed only because Xcode got no answer in time run once more, and it is
+# written down. A test that failed for any other reason stays failed.
+if [ $fail = 1 ] && [ "${GITHUB_ACTIONS:-}" = true ]; then
+  AGAIN=$(python3 scripts/stalled-tests.py "$OUT/xcodebuild.log")
+  if [ -n "$AGAIN" ]; then
+    echo "STALLED, run once more: $AGAIN" | tr '\n' ' '; echo
+    T=(); for t in $AGAIN; do T+=("-only-testing:NETSSHUITests/$t"); done
+    mv "$OUT/xcodebuild.log" "$OUT/xcodebuild-1.log"
+    xcodebuild test-without-building -xctestrun "$RUN" -destination "$DEST" "${T[@]}" -resultBundlePath "$OUT/again.xcresult" > "$OUT/xcodebuild.log" 2>&1 \
+      && python3 scripts/stalled-tests.py --only "$OUT/xcodebuild-1.log" && fail=0
+    cat "$OUT/xcodebuild-1.log" >> "$OUT/xcodebuild.log"
+  fi
+fi
 [ -z "${BUSY:-}" ] || kill "$BUSY"
 grep -E "^Test Case.*(passed|failed)|error: |Executed [0-9]+ tests|measured \[" "$OUT/xcodebuild.log" | sed -E 's/^.*NETSSHUITests\/([A-Za-z]+\.swift)/\1/' | sort -u | cut -c1-400 | head -150 || true
 [ $fail = 0 ] || tail -3 "$OUT/xcodebuild.log"
 [ "$PART" != core ] || sudo tail -5 "$D/log"
 
 # Pictures and texts out of the result, named after what they show.
-xcrun xcresulttool export attachments --path "$RESULT" --output-path "$OUT/attachments" > /dev/null 2>&1 || echo "No attachments"
+for r in "$RESULT" "$OUT/again.xcresult"; do
+[ -e "$r" ] || continue
+xcrun xcresulttool export attachments --path "$r" --output-path "$OUT/attachments" > /dev/null 2>&1 || echo "No attachments"
 python3 - "$OUT" <<'PY'
 import json, os, re, shutil, sys
 out = sys.argv[1]; src = os.path.join(out, "attachments"); man = os.path.join(src, "manifest.json")
@@ -114,6 +129,7 @@ for t in json.load(open(man)) if os.path.exists(man) else []:
         elif ext in (".png", ".jpg", ".jpeg", ".heic"): shutil.copy(f, os.path.join(out, "pictures", name + ext))
 shutil.rmtree(src, ignore_errors=True)
 PY
+done
 for f in ~/Library/Logs/DiagnosticReports/NET*SSH*; do [ ! -e "$f" ] || { cp "$f" "$OUT/"; echo "CRASH REPORT: $(basename "$f")"; fail=1; }; done
-rm -rf "$OUT/dd" "$RESULT"
+rm -rf "$OUT/dd" "$RESULT" "$OUT/again.xcresult"
 exit $fail

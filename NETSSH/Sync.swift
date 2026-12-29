@@ -72,7 +72,7 @@ final class Account: NSObject, ObservableObject, ASWebAuthenticationPresentation
         return obj
     }
     private func run(_ work: @escaping () async throws -> String) { busy = true; status = ""
-        Task { do { status = try await work() } catch { status = error.localizedDescription }; busy = false; NSLog("NETSSHSYNC status: %@", status) } }
+        Task { do { status = try await work() } catch { status = error.localizedDescription }; busy = false } }
 
     // MARK: Auth
     func sendEmailCode(_ email: String, done: @escaping () -> Void) {

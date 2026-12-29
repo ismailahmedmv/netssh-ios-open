@@ -1,0 +1,112 @@
+name: Screens on iPhone, iPad and Mac
+
+# Opens every screen in a simulator and on a Mac, takes pictures, tests signing in, files and port forwarding against a throwaway
+# SSH server on the same machine, and taps at random. GitHub's standard Macs, free for public repositories. Nothing is signed for
+# a store or uploaded, and no secrets are used. The pictures show made-up hosts only.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: apple-screens-${{ github.ref }}
+  cancel-in-progress: true
+
+# iPhone first, then iPad, then the Mac: free Macs are scarce.
+jobs:
+  build-iphone:
+    name: build iphone   # for iPad too
+    if: ${{ !github.event.repository.private }}
+    runs-on: xcode-27
+    timeout-minutes: 60
+    env:
+      DEVICE: iphone
+    steps: &build
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install XcodeGen
+        run: |
+          curl -sSfL -o "$RUNNER_TEMP/xcodegen.zip" "https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip"
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP/xcodegen"
+          echo "XCODEGEN=$RUNNER_TEMP/xcodegen/xcodegen/bin/xcodegen" >> "$GITHUB_ENV"
+      - name: Build
+        run: scripts/ui-tests.sh "$DEVICE" build
+      - uses: actions/upload-artifact@v7
+        with:
+          name: products-${{ env.DEVICE }}
+          path: build-ui/products.tar
+          if-no-files-found: error
+          retention-days: 1
+
+  iphone:
+    name: ${{ matrix.device }} ${{ matrix.part }}
+    needs: build-iphone
+    if: ${{ !github.event.repository.private }}
+    runs-on: xcode-27
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      max-parallel: 5
+      matrix:
+        device: [iphone]
+        part: [core, pictures, checks, random]
+    steps: &screens
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: products-${{ matrix.device == 'mac' && 'mac' || 'iphone' }}
+          path: build-products
+      - name: Keep the tests away from the live sync service
+        run: |
+          host=$(grep -oE "[a-z]+\.supabase\.co" NETSSH/Sync.swift | head -1)
+          echo "127.0.0.1 ${host:?}" | sudo tee -a /etc/hosts > /dev/null
+      - name: Run
+        run: scripts/ui-tests.sh ${{ matrix.device }} ${{ matrix.part }}
+      - name: Keep the pictures and logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.device }}-${{ matrix.part }}
+          path: build-ui/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  ipad:
+    name: ipad ${{ matrix.part }}
+    needs: [build-iphone, iphone]
+    if: ${{ !cancelled() && needs.build-iphone.result == 'success' }}
+    runs-on: xcode-27
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        device: [ipad]
+        part: [core, pictures, checks, random]
+    steps: *screens
+
+  build-mac:
+    name: build mac
+    needs: ipad
+    if: ${{ !cancelled() && !github.event.repository.private }}
+    runs-on: xcode-27
+    timeout-minutes: 60
+    env:
+      DEVICE: mac
+    steps: *build
+
+  mac:
+    name: mac ${{ matrix.part }}
+    needs: build-mac
+    if: ${{ !cancelled() && needs.build-mac.result == 'success' }}
+    runs-on: xcode-27
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        device: [mac]
+        part: [pictures, checks]
+    steps: *screens

@@ -15,8 +15,11 @@ import LocalAuthentication
 @MainActor
 final class AppLock: ObservableObject {
     static let shared = AppLock()
+    /// Set when Face ID, Touch ID or the device passcode took the lock away. The app's own PIN doesn't count for locked
+    /// sessions, because anyone holding the unlocked device can set a new one.
+    var openedByOwner = false
     @Published var locked = Vault.shared.settings.useFaceID || Vault.shared.settings.usePIN {
-        didSet { LockCurtain.shared.refresh() }   // the lock screen has its own window (LockCurtain.swift)
+        didSet { if locked { openedByOwner = false }; LockCurtain.shared.refresh() }   // the lock screen has its own window (LockCurtain.swift)
     }
 }
 
@@ -26,8 +29,14 @@ enum SessionLockPolicy {
         let s = Vault.shared.settings
         guard s.sessionLock == true else { return false }
         if s.sessionLockAllHosts ?? true { return true }
-        // Read the saved host, so a switch changed after connecting still counts.
-        return (Vault.shared.hosts.first { $0.id == host.id } ?? host).askToOpen == true
+        // One yes is enough. The saved host can lose its mark without the owner: deleted and back by sync or from a backup.
+        // When the owner takes the mark off, the host form takes it off the open sessions too.
+        return host.askToOpen == true || Vault.shared.host(host.id)?.askToOpen == true
+    }
+
+    /// true when the saved host or one of its open sessions has the mark.
+    @MainActor static func isMarked(_ id: UUID) -> Bool {
+        Vault.shared.host(id)?.askToOpen == true || Sessions.shared.open.contains { $0.host.id == id && $0.host.askToOpen == true }
     }
 
     /// Minutes a session may stay out of view before it asks again. 0 = every time.
@@ -41,23 +50,63 @@ enum SessionLockPolicy {
 
     /// Whether this device can ask at all (a passcode is set, or biometrics are enrolled).
     static var available: Bool { LAContext().canEvaluatePolicy(.deviceOwnerAuthentication, error: nil) }
+
+    /// Unlocking the app counts for locked sessions too, so it doesn't ask twice in a row. Not when only Face ID may
+    /// open them, because the app lock also takes the passcode.
+    @MainActor static func appUnlocked() {
+        let owner = AppLock.shared.openedByOwner
+        AppLock.shared.openedByOwner = false
+        if owner, policy == .deviceOwnerAuthentication { Sessions.shared.open.forEach { $0.unlock() } }
+    }
+
+    /// Asks before a change that makes the lock weaker. nil: go on. Otherwise what to tell the user, "" for nothing.
+    @MainActor static func refusal(_ reason: String) async -> String? {
+        let ctx = LAContext()
+        var policy = policy, e: NSError?
+        if policy == .deviceOwnerAuthenticationWithBiometrics, !ctx.canEvaluatePolicy(policy, error: &e) {
+            // Locked after failed tries: the passcode must not get around "Face ID only".
+            if e?.code == LAError.Code.biometryLockout.rawValue { return "\(Biometry.name) is locked after too many tries. Lock this \(Platform.deviceName), unlock it with the passcode and try again." }
+            // Switched off for NET SSH in iOS Settings, which needs no passcode.
+            if e?.code == LAError.Code.biometryNotAvailable.rawValue, ctx.biometryType != .none { return "Allow NET SSH to use \(Biometry.name) in iOS Settings, then try again." }
+            // Not set up any more: only someone who knows the passcode can have done that.
+            policy = .deviceOwnerAuthentication
+        }
+        guard ctx.canEvaluatePolicy(policy, error: nil) else { return nil }   // no passcode on this device, so there is nothing to ask for
+        return await withCheckedContinuation { c in ctx.evaluatePolicy(policy, localizedReason: reason) { ok, _ in c.resume(returning: ok ? nil : "") } }
+    }
 }
 
 extension TerminalSession {
     /// Call when the session goes out of view (another session picked, terminal hidden, app in background).
     @MainActor func noteHidden() {
-        if hiddenSince == nil { hiddenSince = Date() }
+        if hiddenSince == nil { hiddenSince = .now }
     }
 
     /// Call when the session comes into view. Locks it if it has been out of view for too long.
     @MainActor func checkLock() {
         defer { hiddenSince = nil }
-        guard !locked, let since = hiddenSince, SessionLockPolicy.applies(to: host) else { return }
-        let grace = Double(SessionLockPolicy.graceMinutes * 60)
-        if grace == 0 || Date().timeIntervalSince(since) >= grace { locked = true }
+        if needsUnlock { locked = true }
     }
 
-    @MainActor func unlock() { locked = false; hiddenSince = nil }
+    /// true when showing the session now would ask first.
+    @MainActor var needsUnlock: Bool {
+        if locked { return true }
+        guard let since = hiddenSince, SessionLockPolicy.applies(to: host) else { return false }
+        let grace = SessionLockPolicy.graceMinutes
+        return grace == 0 || since.duration(to: .now) >= .seconds(grace * 60)
+    }
+
+    /// true when Files and AI Tools may use this session's connection: it is on screen, or its host has no lock.
+    /// Something that is out of view could be locked while they are still open.
+    @MainActor var canShare: Bool { connected && !locked && (hiddenSince == nil || !SessionLockPolicy.applies(to: host)) }
+
+    /// The owner unlocked this session or the app. Out of view its time starts again; on screen it has none.
+    /// A connection that was lost while it was locked waited for this.
+    @MainActor func unlock() {
+        locked = false
+        if hiddenSince != nil { hiddenSince = .now }
+        if !connected { Task { await returned(paused: true) } }
+    }
 }
 
 /// Covers a locked session: the terminal behind it is blurred and takes no input.
@@ -134,22 +183,36 @@ struct SessionLockSettings: View {
     @Environment(\.scenePhase) var phase
     /// Asked when the page opens and when the user comes back from iOS Settings, not each time the page is drawn.
     @State var available = SessionLockPolicy.available
+    @State var asking = false
+    @State var problem: String?
+
+    /// Changes a lock setting. When that makes the lock weaker, the owner has to show that it is them.
+    func change(weaker: Bool, _ apply: @escaping () -> Void) {
+        guard weaker, v.settings.sessionLock == true else { apply(); return }
+        guard !asking else { return }
+        asking = true
+        Task {
+            let refusal = await SessionLockPolicy.refusal("Change how open sessions are locked")
+            asking = false
+            if let refusal { problem = refusal.isEmpty ? nil : refusal } else { apply() }
+        }
+    }
 
     var body: some View {
         Section {
-            Toggle("Ask before opening a session", isOn: Binding(get: { v.settings.sessionLock == true }, set: { v.settings.sessionLock = $0 }))
+            Toggle("Ask before opening a session", isOn: Binding(get: { v.settings.sessionLock == true }, set: { on in change(weaker: !on) { v.settings.sessionLock = on } }))
                 .disabled(!available && v.settings.sessionLock != true)
             if v.settings.sessionLock == true {
                 if !Platform.isMac {
-                    Picker("Ask with", selection: Binding(get: { v.settings.sessionLockBiometricOnly == true }, set: { v.settings.sessionLockBiometricOnly = $0 })) {
+                    Picker("Ask with", selection: Binding(get: { v.settings.sessionLockBiometricOnly == true }, set: { only in change(weaker: !only) { v.settings.sessionLockBiometricOnly = only } })) {
                         Text("\(Biometry.name) or Passcode").tag(false)
                         Text("\(Biometry.name) only").tag(true)
                     }
                 }
-                Picker("Ask again", selection: Binding(get: { v.settings.sessionLockMinutes ?? 1 }, set: { v.settings.sessionLockMinutes = $0 })) {
+                Picker("Ask again", selection: Binding(get: { v.settings.sessionLockMinutes ?? 1 }, set: { m in change(weaker: m > (v.settings.sessionLockMinutes ?? 1)) { v.settings.sessionLockMinutes = m } })) {
                     Text("Every time").tag(0); Text("After 1 min").tag(1); Text("After 5 min").tag(5); Text("After 15 min").tag(15)
                 }
-                Picker("Applies to", selection: Binding(get: { v.settings.sessionLockAllHosts ?? true }, set: { v.settings.sessionLockAllHosts = $0 })) {
+                Picker("Applies to", selection: Binding(get: { v.settings.sessionLockAllHosts ?? true }, set: { all in change(weaker: !all) { v.settings.sessionLockAllHosts = all } })) {
                     Text("All hosts").tag(true); Text("Only hosts I mark").tag(false)
                 }
             }
@@ -160,7 +223,9 @@ struct SessionLockSettings: View {
                  ? "When you open a session that is already connected, NET SSH asks for \(Biometry.name) first\(Platform.isMac || v.settings.sessionLockBiometricOnly == true ? "" : ". If \(Biometry.name) fails, your passcode works"). The session stays connected while it is locked."
                  : "Set a passcode on this device to use this.")
         }
+        .disabled(asking)
         .onChange(of: phase) { _, p in if p == .active { available = SessionLockPolicy.available } }
+        .alert("Nothing was changed", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })) { Button("OK") {} } message: { Text(problem ?? "") }
     }
 }
 

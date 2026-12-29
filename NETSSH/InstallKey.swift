@@ -26,7 +26,10 @@ enum KeyInstaller {
         else { throw Failure(msg: "Enter the server password.") }
         let jump = try await signIn.reach(host)
         defer { if let jump { Task { try? await jump.close() } } }
-        let c = try await signIn.open(host, username, login, through: jump)
+        let c: SSHClient
+        do { c = try await signIn.open(host, username, login, through: jump) } catch SSHError.keyRefused where host.keyID == key.id {
+            throw Failure(msg: "The server doesn't know this key yet. Enter the server password.")
+        }
         let cmd = "umask 077; mkdir -p ~/.ssh && touch ~/.ssh/authorized_keys && chmod 700 ~/.ssh && chmod 600 ~/.ssh/authorized_keys && " +
             "if grep -qF '\(line)' ~/.ssh/authorized_keys; then echo NETSSH_EXISTS; else " +
             "if [ -n \"$(tail -c 1 ~/.ssh/authorized_keys)\" ]; then echo >> ~/.ssh/authorized_keys; fi; " +   // a last line without a line end would swallow the new key

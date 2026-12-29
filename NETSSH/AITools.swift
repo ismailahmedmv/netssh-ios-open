@@ -617,6 +617,7 @@ struct SignInBanner: View {
                     Button { UIApplication.shared.open(link) } label: { Text("Open Link").frame(maxWidth: .infinity) }.buttonStyle(.borderedProminent)
                     Button {
                         if let code = UIPasteboard.general.string?.trimmingCharacters(in: .whitespacesAndNewlines), !code.isEmpty {
+                            if ServerText.runsRightAway(code) { session.textToPaste = code; return }   // several lines aren't a code, so it asks
                             session.send(text: code + "\r"); session.dismissSignInLink()
                         }
                     } label: { Text("Paste Code").frame(maxWidth: .infinity) }.buttonStyle(.bordered)
@@ -666,7 +667,7 @@ enum SignInLinkScanner {
         for m in url.matches(in: flat, range: NSRange(location: 0, length: fns.length)) { found.append(fns.substring(with: m.range)) }
         for s in found.reversed() {
             let trimmed = s.trimmingCharacters(in: CharacterSet(charactersIn: ".,;:)]}"))
-            guard let u = URL(string: trimmed), let h = u.host?.lowercased() else { continue }
+            guard let u = URL(string: trimmed), u.scheme?.lowercased() == "https", let h = u.host?.lowercased() else { continue }
             guard hosts.contains(where: { h == $0 || h.hasSuffix("." + $0) }) else { continue }
             let tail = (u.path + "?" + (u.query ?? "")).lowercased()
             if hints.contains(where: { tail.contains($0) }) { return u }

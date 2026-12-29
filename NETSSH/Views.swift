@@ -11,9 +11,10 @@ struct NETSSHApp: App {
     @StateObject var sessions = Sessions.shared
     @Environment(\.scenePhase) var phase
     @StateObject var appLock = AppLock.shared
-    @State var backgroundedAt: Date?
+    /// Not a date: the user could set the clock back.
+    @State var backgroundedAt: ContinuousClock.Instant?
 
-    init() { CrashReporting.apply(Vault.shared) }
+    init() { CrashReporting.apply(Vault.shared); BackupRows.removeOldFile(); SFTPModel.removeOldDownloads() }
 
     var body: some Scene {
         WindowGroup {
@@ -38,14 +39,14 @@ struct NETSSHApp: App {
             .preferredColorScheme(preferredScheme(vault.settings))
             .onChange(of: phase) { _, p in
                 if p == .active { SyncCenter.shared.appBecameActive() } else if p == .background { SyncCenter.shared.appWentAway() }
-                if p == .background { backgroundedAt = Date() }
+                if p == .background { backgroundedAt = .now }
                 // Clear backgroundedAt once it's used. It used to stay set, so the Face ID sheet itself
                 // (which makes the app inactive, then active again) re-locked the app right after every
                 // successful unlock, and Face ID kept scanning in a loop.
                 if p == .active, let t = backgroundedAt {
                     backgroundedAt = nil
                     if vault.settings.useFaceID || vault.settings.usePIN,
-                       Date().timeIntervalSince(t) > Double(vault.settings.autoLockMinutes * 60) { appLock.locked = true }
+                       t.duration(to: .now) > .seconds(vault.settings.autoLockMinutes * 60) { appLock.locked = true }
                 }
                 UIApplication.shared.isIdleTimerDisabled = vault.settings.preventSleep && !sessions.open.isEmpty
                 // A sign-in link that opened the app waits for the auto-lock check above.
@@ -53,7 +54,7 @@ struct NETSSHApp: App {
                 if p == .active { Account.shared.away = false; Account.shared.openHeldLink() }
             }
             // Unlocking the app counts for locked sessions too, so it never asks twice in a row.
-            .onChange(of: appLock.locked) { _, l in if !l { sessions.open.forEach { $0.unlock() }; Account.shared.openHeldLink() } }
+            .onChange(of: appLock.locked) { _, l in if !l { SessionLockPolicy.appUnlocked(); Account.shared.openHeldLink() } }
             // After the auto-lock check above, so coming back goes from blur to lock with nothing shown in between.
             .onAppear { LockCurtain.shared.update(active: phase == .active) }
             .onChange(of: phase) { _, p in LockCurtain.shared.update(active: p == .active) }
@@ -323,7 +324,9 @@ struct HostsView: View {
         .fileImporter(isPresented: $importing, allowedContentTypes: [.data, .text, .plainText]) { r in
             guard let url = try? r.get(), url.startAccessingSecurityScopedResource() else { return }
             defer { url.stopAccessingSecurityScopedResource() }
-            imported = v.importHosts(try? String(contentsOf: url, encoding: .utf8))
+            let result = v.importHosts(try? String(contentsOf: url, encoding: .utf8))
+            // The file picker has to close first.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { imported = result }
         }
         .alert(imported?.title ?? "", isPresented: Binding(get: { imported != nil }, set: { if !$0 { imported = nil } }), presenting: imported) { _ in Button("OK") {} } message: { r in if let m = r.message { Text(m) } }
     }
@@ -471,6 +474,8 @@ struct HostEditor: View {
     @State var newEnv = NewVariable()
     @State var more = false
     @State var invalid: String?
+    @State var asking = false
+    @State var unmarked = false   // the owner took the lock off
     @State var auth: Auth = .password
     @State var keySheet: KeySheet?
     @State var installKey = false
@@ -539,8 +544,8 @@ struct HostEditor: View {
                 if more, v.settings.sessionLock == true {
                     let all = v.settings.sessionLockAllHosts ?? true
                     Section {
-                        Toggle("Ask for \(Biometry.name) to open", isOn: Binding(get: { all || host.askToOpen == true }, set: { host.askToOpen = $0 }))
-                            .disabled(all)
+                        Toggle("Ask for \(Biometry.name) to open", isOn: Binding(get: { all || host.askToOpen == true }, set: setAsk))
+                            .disabled(all || asking)
                     } header: { Text("Security") } footer: {
                         Text(all ? "Settings › Security & Privacy asks for every host. Pick \"Only hosts I mark\" there to choose hosts one by one."
                                  : "Asks before opening this host's session when it is already connected.")
@@ -577,6 +582,17 @@ struct HostEditor: View {
     }
     @State var keysBefore: Set<UUID> = []
     @State var loaded = false
+
+    /// Taking the lock off a saved host is for its owner only.
+    func setAsk(_ on: Bool) {
+        guard !on, SessionLockPolicy.isMarked(host.id) else { host.askToOpen = on; return }
+        asking = true
+        Task {
+            let refusal = await SessionLockPolicy.refusal("Stop asking before opening \(host.title)")
+            asking = false
+            if let refusal { if !refusal.isEmpty { invalid = refusal } } else { host.askToOpen = false; unmarked = true }
+        }
+    }
 
     @ViewBuilder var moreOptions: some View {
         NamedField(name: "Name") { TextField("Name", text: $host.label, prompt: Text("Same as the address")).focused($focus, equals: .name) }
@@ -623,6 +639,8 @@ struct HostEditor: View {
         if auth == .password { host.keyID = nil }
         Secrets.set(password, for: host.passwordAccount)
         if let i = v.hosts.firstIndex(where: { $0.id == host.id }) { v.hosts[i] = host } else { v.hosts.append(host) }
+        let on = host.askToOpen == true
+        if on || unmarked { Sessions.shared.open.filter { $0.host.id == host.id }.forEach { $0.mark(on) } }
         return true
     }
 }
@@ -720,7 +738,7 @@ struct KeychainView: View {
     }
     func askDelete(_ k: SSHKey) {
         let n = v.hostCount(using: k)
-        let used = n == 0 ? "" : counted(n, "host uses this key. It", "hosts use this key. They") + " will need a saved password instead. "
+        let used = n == 0 ? "" : counted(n, "host uses this key. It", "hosts use this key. They") + " will ask for a password instead. "
         deleting = PendingDelete(title: "Delete key “\(k.label)”?", message: used + "The private key is removed from this \(Platform.deviceName) and can't be recovered.") {
             v.keys.removeAll { $0.id == k.id }
         }
@@ -1129,6 +1147,7 @@ struct TerminalScreen: View {
             keyBar
         }
         .connectQuestions(session.questions)
+        .modifier(ServerRequests(session: session))
         .blur(radius: session.locked ? 18 : 0)
         .allowsHitTesting(!session.locked)
         .accessibilityHidden(session.locked)
@@ -1378,7 +1397,7 @@ struct SnippetPicker: View {
         send(s.script, newline: newline); dismiss()
     }
     func send(_ text: String, newline: Bool) {
-        let targets = allTabs ? sessions.open.filter { !$0.locked } : [session]   // nothing is typed into a locked session
+        let targets = allTabs ? sessions.open.filter { !$0.needsUnlock } : [session]   // nothing is typed into a locked session, or one that would lock when shown
         targets.forEach { $0.send(text: text + (newline ? "\n" : "")) }
     }
 }
@@ -1442,9 +1461,13 @@ struct BackupRows: View {
     }
     func backupFile() -> URL? {
         guard let d = v.exportBackup() else { return nil }
-        let u = FileManager.default.temporaryDirectory.appendingPathComponent("NETSSH-backup.json")
-        try? d.write(to: u); return u
+        let u = Self.file
+        do { try d.write(to: u, options: [.atomic, .completeFileProtection]) } catch { return nil }
+        return u
     }
+    private static let file = FileManager.default.temporaryDirectory.appendingPathComponent("NETSSH-backup.json")
+    /// Host names and users are in it, so it doesn't stay behind. Called when the app starts: a share may still read it before that.
+    static func removeOldFile() { try? FileManager.default.removeItem(at: file) }
 }
 
 /// A backup file the user picked, already read.
@@ -1681,7 +1704,7 @@ struct LockView: View {
         // Face ID first, then the device passcode (the Mac login password on a Mac without Touch ID).
         // Face ID alone left people stuck once it locked itself out after failed scans.
         ctx.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Unlock NET SSH") { ok, _ in
-            DispatchQueue.main.async { asking = false; if ok { attempts = 0; waitStamp = 0; locked = false } }
+            DispatchQueue.main.async { asking = false; if ok { attempts = 0; waitStamp = 0; AppLock.shared.openedByOwner = true; locked = false } }
         }
     }
 }

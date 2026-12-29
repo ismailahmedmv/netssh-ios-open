@@ -43,7 +43,25 @@ struct PasswordAnswer { let password: String, remember: Bool }
     private let store: SignInStore
     private let asker: Asker
     /// Typed passwords that worked, so connecting again doesn't ask again. They are only in memory and go with `cancel()`.
-    private var typed: [UUID: String] = [:]
+    /// `made`: what the host looked like then. A host that was edited since starts with what is saved now.
+    private var typed: [UUID: (password: String, made: String)] = [:]
+    private func look(_ h: Host) -> String {
+        let saved: String
+        switch try? store.login(for: h) {
+        case .password(let p): saved = "password " + p
+        case .key(let k): saved = k.publicLine
+        case nil: saved = ""
+        }
+        // Also the way to it and the known keys: a typed password only goes where it went before.
+        let way = [h] + [(try? store.jumpHost(of: h)) ?? nil].compactMap { $0 }
+        return "\(store.userName(for: h)) \(saved) " + way.map { "\(Self.id($0)) \(store.savedHostKey(Self.id($0)) ?? "")" }.joined(separator: " via ")
+    }
+    private func typedPassword(_ h: Host) -> String? {
+        guard let t = typed[h.id] else { return nil }
+        if t.made == look(h) { return t.password }
+        typed[h.id] = nil
+        return nil
+    }
     private var closed = false
 
     init(store: SignInStore, asker: Asker) { self.store = store; self.asker = asker }
@@ -53,7 +71,7 @@ struct PasswordAnswer { let password: String, remember: Bool }
         guard let jump = try? store.jumpHost(of: host) else { return has(host) }
         return has(jump) && has(host)
     }
-    private func has(_ h: Host) -> Bool { typed[h.id] != nil || (try? store.login(for: h)) != nil }
+    private func has(_ h: Host) -> Bool { typedPassword(h) != nil || (try? store.login(for: h)) != nil }
 
     /// Stops the work as soon as possible and forgets the typed passwords.
     func cancel() { closed = true; typed = [:] }
@@ -91,7 +109,7 @@ struct PasswordAnswer { let password: String, remember: Bool }
 
     private func logIn(to host: Host, through jump: SSHClient?) async throws -> SSHClient {
         let user = store.userName(for: host)
-        var next = try typed[host.id].map(Login.password) ?? store.login(for: host)
+        var next = try typedPassword(host).map(Login.password) ?? store.login(for: host)
         var refused = false
         while true {
             var answer: PasswordAnswer?
@@ -114,8 +132,8 @@ struct PasswordAnswer { let password: String, remember: Bool }
             }
             if closed { try? await client.close(); throw Cancelled() }
             if let answer {
-                typed[host.id] = answer.password
                 if answer.remember { store.remember(answer.password, for: host) }
+                typed[host.id] = (answer.password, look(host))
             }
             return client
         }

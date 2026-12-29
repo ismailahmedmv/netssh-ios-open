@@ -27,11 +27,24 @@ final class TerminalSession: NSObject, ObservableObject, Identifiable, TerminalV
     let questions = ConnectQuestions()
     private lazy var signIn = SignIn(store: Vault.shared, asker: questions.asker { [weak self] in self?.say($0) })
     /// Waiting for Face ID / passcode before it can be shown again (see SessionLock.swift).
-    @Published var locked = false
+    @Published var locked = false { didSet { (terminalView as? NetTerminalView)?.takesTyping = !locked } }
     /// When the session last went out of view; nil while it is on screen.
-    var hiddenSince: Date?
+    /// On a clock that the user can't set and that goes on while the device sleeps.
+    var hiddenSince: ContinuousClock.Instant?
     /// A sign-in link an AI tool printed (see SignInBanner).
     @Published var signInLink: URL?
+    /// A link whose address the server hid behind other text. It opens after the user has seen it.
+    @Published var linkToOpen: URL?
+    /// Text the server wants to put on the clipboard, while the user is asked.
+    @Published var textToCopy: String?
+    /// Text the user wants to paste that would run line by line.
+    @Published var textToPaste: String?
+    /// The answer for this session. nil: not asked yet.
+    private var mayCopy: Bool?
+    func answerCopy(_ text: String, allow: Bool) {
+        if allow { UIPasteboard.general.string = text }
+        mayCopy = allow; textToCopy = nil
+    }
     /// A command typed into the shell once it is ready, e.g. `claude` from "Open With".
     var startupCommand: String?
     private var outputTail: [UInt8] = []
@@ -54,6 +67,8 @@ final class TerminalSession: NSObject, ObservableObject, Identifiable, TerminalV
     private var automatic = false
     /// The last failure needs the user, so it isn't tried again on its own.
     private var refused = false
+    /// The user cancelled a question of the last try, so it isn't asked again on its own.
+    private var cancelled = false
     /// How the connection before this one ended.
     private var lastEnd: SessionEnd?
     /// Translates text for a host whose charset isn't UTF-8.
@@ -78,6 +93,7 @@ final class TerminalSession: NSObject, ObservableObject, Identifiable, TerminalV
         super.init()
         tv.enableMacSelection()
         terminalView.terminalDelegate = self
+        tv.askToPaste = { [weak self] in self?.textToPaste = $0 }
         terminalView.inputAccessoryView = UIView(frame: .zero)   // NET SSH draws its own key bar
         terminalView.focusEffect = nil   // no blue focus ring over the text on Mac and iPad keyboards
         applyAppearance()
@@ -109,6 +125,9 @@ final class TerminalSession: NSObject, ObservableObject, Identifiable, TerminalV
         if scrollback != s.scrollback { scrollback = s.scrollback; terminalView.changeScrollback(s.scrollback) }
     }
 
+    /// "Ask for Face ID to open" as the host form saved it.
+    func mark(_ on: Bool) { host.askToOpen = on }
+
     func start() {
         guard !running, !closed else { return }
         running = true
@@ -116,13 +135,18 @@ final class TerminalSession: NSObject, ObservableObject, Identifiable, TerminalV
     }
 
     /// Connects again in the same terminal, with the host as it is saved now. The text on screen stays.
+    /// Not while it is locked: it would sign in with a password that only the owner typed, and run what the host starts with now.
     func reconnect() {
-        guard !running, !closed else { return }
+        guard !running, !closed, !needsUnlock else { return }
+        let marked = host.askToOpen == true
         host = Vault.shared.host(host.id) ?? host
+        if marked { host.askToOpen = true }   // only the owner takes it off, see mark(_:)
         charset = HostCharset(host.charset)
         lastEnd = end; end = nil; keyRefused = false; stoppedAnswering = false; log = []; title = ""; dismissSignInLink()
-        // A full-screen program that was cut off can't put the terminal back to normal itself.
-        terminalView.feed(text: "\u{1b}[?1049l\u{1b}[?1000l\u{1b}[?1002l\u{1b}[?1003l\u{1b}[?1006l\u{1b}[?2004l\u{1b}[?1l\u{1b}>\u{1b}[?25h\u{1b}7\u{1b}[r\u{1b}8\u{1b}[0m\u{1b}[2 q\r\n")
+        cancelled = false; mayCopy = nil
+        // A full-screen program that was cut off can't put the terminal back to normal itself. Leaving its screen also puts the
+        // cursor back to where it was last saved, so it is saved first, or the new text lands on top of the old.
+        terminalView.feed(text: "\u{1b}7\u{1b}[?1049l\u{1b}[?1000l\u{1b}[?1002l\u{1b}[?1003l\u{1b}[?1006l\u{1b}[?2004l\u{1b}[?1l\u{1b}>\u{1b}[?25h\u{1b}7\u{1b}[r\u{1b}8\u{1b}[0m\u{1b}[2 q\r\n")
         start()
     }
 
@@ -141,7 +165,7 @@ final class TerminalSession: NSObject, ObservableObject, Identifiable, TerminalV
         // Not when it would have to ask for a password: then the Reconnect button stays. The network may need a moment, so it tries three times.
         for wait in [0, 2, 5] {
             try? await Task.sleep(for: .seconds(wait))
-            guard end?.kind == .lost, signIn.hasLogin(for: Vault.shared.host(host.id) ?? host) else { return }
+            guard end?.kind == .lost, !cancelled, !needsUnlock, signIn.hasLogin(for: Vault.shared.host(host.id) ?? host) else { return }
             automatic = true; defer { automatic = false }
             reconnect()
             while running, !connected { try? await Task.sleep(for: .milliseconds(200)) }
@@ -170,7 +194,7 @@ final class TerminalSession: NSObject, ObservableObject, Identifiable, TerminalV
             do { try await shell(client) } catch { problem = error }
             finish(.after(Date().timeIntervalSince(started), ended: shellEnded, silent: stoppedAnswering, up: client.isConnected, error: problem))
         } catch is SignIn.Cancelled {
-            running = false
+            running = false; cancelled = true
             // Back to what was there before the question: the last connection's text, or nothing.
             if closed { return }
             if let lastEnd { end = lastEnd; status = lastEnd.title } else { Sessions.shared.close(self) }
@@ -192,7 +216,9 @@ final class TerminalSession: NSObject, ObservableObject, Identifiable, TerminalV
         let env = host.env.map { SSHChannelRequestEvent.EnvironmentRequest(wantReply: false, name: $0.key, value: $0.value) }
         let startupCommand = self.startupCommand
         try await client.withPTY(pty, environment: env) { inbound, outbound in
-            await MainActor.run { self.writer = outbound }
+            let now = await MainActor.run { self.writer = outbound; return self.terminalView.terminalDimensions }
+            // The window may have changed while the shell was opening.
+            if now.cols != term.cols || now.rows != term.rows { try? await outbound.changeSize(cols: now.cols, rows: now.rows, pixelWidth: 0, pixelHeight: 0) }
             if let snip = Vault.shared.snippet(self.host.startupSnippetID), snip.variables.isEmpty {
                 let line = Array((snip.script + "\n").utf8)
                 try await outbound.write(ByteBuffer(bytes: self.charset?.encode(line) ?? line))
@@ -250,7 +276,7 @@ final class TerminalSession: NSObject, ObservableObject, Identifiable, TerminalV
                 if live {
                     forwardIDs.remove(rule.id)
                     note("Port forwarding \(rule.label.isEmpty ? rule.summary(host: host.title) : rule.label): \(error.localizedDescription)", color: 31)
-                } else { handOver(rule.id) }
+                } else { handOver(rule) }
             }
             if live { return }
             stopForwards()   // the session ended while the port was being opened
@@ -262,14 +288,16 @@ final class TerminalSession: NSObject, ObservableObject, Identifiable, TerminalV
     private func stopForwards() {
         let old = forwards, before = stopping
         forwards = []
-        stopping = Task { await before?.value; for f in old { await f.stop(); handOver(f.rule.id) } }
+        stopping = Task { await before?.value; for f in old { await f.stop(); handOver(f.rule) } }
     }
 
     /// Lets go of a rule. Another open session to this host takes it over, so closing one of two doesn't end it.
-    private func handOver(_ id: UUID) {
+    private func handOver(_ ran: PortForward) {
+        let id = ran.id
         forwardIDs.remove(id)
         guard let other = Sessions.shared.open.first(where: { $0 !== self && $0.live && $0.host.id == host.id }),
-              let rule = Vault.shared.forwards.first(where: { $0.id == id && $0.hostID == host.id && $0.isOn }) else { return }
+              let rule = Vault.shared.forwards.first(where: { $0.id == id && $0.hostID == host.id && $0.isOn }),
+              rule == ran || !other.needsUnlock else { return }   // a locked session starts nothing that was changed meanwhile
         other.startForward(rule, announce: false)
     }
 
@@ -384,8 +412,10 @@ final class TerminalSession: NSObject, ObservableObject, Identifiable, TerminalV
     nonisolated func setTerminalTitle(source: SwiftTerm.TerminalView, title: String) { Task { @MainActor in self.title = title } }
     nonisolated func hostCurrentDirectoryUpdate(source: SwiftTerm.TerminalView, directory: String?) {}
     nonisolated func scrolled(source: SwiftTerm.TerminalView, position: Double) {}
-    nonisolated func requestOpenLink(source: SwiftTerm.TerminalView, link: String, params: [String: String]) {
-        if let u = URL(string: link) { Task { @MainActor in UIApplication.shared.open(u) } }
+    nonisolated func requestOpenLink(source: SwiftTerm.TerminalView, request: TerminalLinkRequest) {
+        guard let u = ServerText.link(request.link) else { return }
+        let hidden = request.isExplicit   // the address is behind other text, so it is shown first
+        Task { @MainActor in if hidden { self.linkToOpen = u } else { UIApplication.shared.open(u) } }
     }
     nonisolated func bell(source: SwiftTerm.TerminalView) {
         Task { @MainActor in
@@ -397,10 +427,64 @@ final class TerminalSession: NSObject, ObservableObject, Identifiable, TerminalV
         }
     }
     nonisolated func clipboardCopy(source: SwiftTerm.TerminalView, content: Data) {
-        if let s = String(data: content, encoding: .utf8) { Task { @MainActor in UIPasteboard.general.string = s } }
+        guard let s = String(data: content, encoding: .utf8), !s.isEmpty else { return }
+        Task { @MainActor in
+            switch self.mayCopy {
+            case true?: UIPasteboard.general.string = s
+            case false?: break
+            case nil: self.textToCopy = s   // asks once; the newest text counts
+            }
+        }
     }
     nonisolated func iTermContent(source: SwiftTerm.TerminalView, content: ArraySlice<UInt8>) {}
     nonisolated func rangeChanged(source: SwiftTerm.TerminalView, startY: Int, endY: Int) {}
+}
+
+// MARK: - What a server asks for
+
+/// Decides about text that comes from a server or goes to it.
+enum ServerText {
+    /// The address behind a link in the terminal, or nil when NET SSH doesn't open that kind.
+    static func link(_ text: String) -> URL? {
+        guard let u = URL(string: text), let kind = u.scheme?.lowercased() else { return nil }
+        switch kind {
+        case "https", "http": return u.host?.isEmpty == false ? u : nil
+        case "mailto": return u
+        default: return nil
+        }
+    }
+    static func runsRightAway(_ text: String) -> Bool { text.contains(where: \.isNewline) }
+    /// The start of a long text, for a question about it.
+    static func preview(_ text: String) -> String {
+        guard text.count > 300 else { return text }
+        let lines = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).count
+        return text.prefix(300) + "…\n(\(text.count) characters, \(counted(lines, "line", "lines")) in total)"
+    }
+}
+
+/// The questions before a server's link is opened, its text is copied, or several lines are pasted.
+struct ServerRequests: ViewModifier {
+    @ObservedObject var session: TerminalSession
+    /// Nothing is asked over a locked session.
+    private func shown<T>(_ value: ReferenceWritableKeyPath<TerminalSession, T?>) -> Binding<Bool> {
+        Binding(get: { !session.locked && session[keyPath: value] != nil }, set: { if !$0, !session.locked { session[keyPath: value] = nil } })
+    }
+    func body(content: Content) -> some View {
+        content
+            .alert("Open this link?", isPresented: shown(\.linkToOpen), presenting: session.linkToOpen) { u in
+                Button("Open") { UIApplication.shared.open(u) }
+                Button("Cancel", role: .cancel) {}
+            } message: { u in Text(ServerText.preview(u.absoluteString)) }
+            .alert("Let \(session.host.title) copy to your clipboard?", isPresented: shown(\.textToCopy), presenting: session.textToCopy) { t in
+                Button("Allow in This Session") { session.answerCopy(t, allow: true) }
+                // Return means no: the question can come while the user is typing.
+                Button("Don't Allow", role: .cancel) { session.answerCopy(t, allow: false) }.keyboardShortcut(.defaultAction)
+            } message: { t in Text("It wants to copy:\n\(ServerText.preview(t))") }
+            .alert("Paste several lines?", isPresented: shown(\.textToPaste), presenting: session.textToPaste) { t in
+                Button("Paste") { session.terminalView.pasteText(t) }
+                Button("Cancel", role: .cancel) {}
+            } message: { t in Text("The server may run each line right away.\n\(ServerText.preview(t))") }
+    }
 }
 
 // MARK: - Session manager
@@ -530,6 +614,22 @@ final class NetTerminalView: SwiftTerm.TerminalView {
 
     /// true when a mouse drag should be sent to the server instead of selecting text.
     func serverWantsMouse(shift: Bool) -> Bool { remoteMouse && allowMouseReporting && !shift }
+
+    /// false while the session is locked, so a hardware keyboard can't reach it either.
+    var takesTyping = true
+    override var canBecomeFirstResponder: Bool { takesTyping && super.canBecomeFirstResponder }
+
+    // MARK: Paste
+
+    /// Asks about text that would run right away.
+    var askToPaste: ((String) -> Void)?
+
+    /// With bracketed paste the shell knows that it is a paste and waits. Without it, each line runs as it arrives.
+    override func paste(_ sender: Any?) {
+        if terminalStateSnapshot().bracketedPasteMode { return super.paste(sender) }
+        guard let text = UIPasteboard.general.string else { return }
+        if let askToPaste, ServerText.runsRightAway(text) { askToPaste(text) } else { pasteText(text) }
+    }
 
     // MARK: Copy
 

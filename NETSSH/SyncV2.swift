@@ -80,10 +80,15 @@ enum JV: Codable, Equatable {
 enum SyncCrypto {
     static let iter = 210_000, check = "netssh-vault-check", header = "vault.json"
 
-    static func derive(_ password: String, salt: Data, iter: Int = iter) -> Data {
+    /// What a header may ask for (docs/sync-v2-format.md). It comes from the user's cloud storage, so it can't be trusted to ask for enough.
+    static let iterRange = iter...5_000_000, minSalt = 16
+
+    /// nil when the settings are out of range or the system couldn't make the key. A key is never made up.
+    static func derive(_ password: String, salt: Data, iter: Int = iter) -> Data? {
+        guard iterRange.contains(iter), salt.count >= minSalt else { return nil }
         var out = [UInt8](repeating: 0, count: 32); let s = [UInt8](salt)
-        _ = CCKeyDerivationPBKDF(CCPBKDFAlgorithm(kCCPBKDF2), password, password.utf8.count, s, s.count, CCPseudoRandomAlgorithm(kCCPRFHmacAlgSHA256), UInt32(iter), &out, 32)
-        return Data(out)
+        let status = CCKeyDerivationPBKDF(CCPBKDFAlgorithm(kCCPBKDF2), password, password.utf8.count, s, s.count, CCPseudoRandomAlgorithm(kCCPRFHmacAlgSHA256), UInt32(iter), &out, 32)
+        return Int(status) == Int(kCCSuccess) ? Data(out) : nil
     }
     static func seal(_ key: Data, _ plain: Data, aad: String) throws -> String {
         let box = try AES.GCM.seal(plain, using: SymmetricKey(data: key), authenticating: Data(aad.utf8))
@@ -99,18 +104,19 @@ enum SyncCrypto {
     }
 
     struct Header: Codable { var v = 2; var kdf = "pbkdf2-sha256"; var iter = SyncCrypto.iter; var salt: String; var check: String }
+    struct NoKey: LocalizedError { var errorDescription: String? { "The sync key could not be made. Try again." } }
 
     static func newHeader(_ password: String) throws -> (text: String, key: Data) {
-        var salt = Data(count: 16); _ = salt.withUnsafeMutableBytes { SecRandomCopyBytes(kSecRandomDefault, 16, $0.baseAddress!) }
-        let key = derive(password, salt: salt)
+        var salt = Data(count: 16)
+        guard salt.withUnsafeMutableBytes({ SecRandomCopyBytes(kSecRandomDefault, 16, $0.baseAddress!) }) == errSecSuccess, let key = derive(password, salt: salt) else { throw NoKey() }
         let h = Header(salt: salt.base64EncodedString(), check: try seal(key, Data(check.utf8), aad: header))
         let enc = JSONEncoder(); enc.outputFormatting = .sortedKeys
         return (String(decoding: try enc.encode(h), as: UTF8.self), key)
     }
     /// The vault key if the password is right for this header.
     static func open(_ headerText: String, password: String) -> Data? {
-        guard let h = try? JSONDecoder().decode(Header.self, from: Data(headerText.utf8)), h.v == 2, let salt = Data(base64Encoded: h.salt) else { return nil }
-        let key = derive(password, salt: salt, iter: h.iter)
+        guard let h = try? JSONDecoder().decode(Header.self, from: Data(headerText.utf8)), h.v == 2, h.kdf == "pbkdf2-sha256",
+              let salt = Data(base64Encoded: h.salt), let key = derive(password, salt: salt, iter: h.iter) else { return nil }
         return checks(headerText, key) ? key : nil
     }
     static func checks(_ headerText: String, _ key: Data) -> Bool {

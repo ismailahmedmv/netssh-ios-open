@@ -66,7 +66,8 @@ struct SFTPItem: Identifiable, Hashable {
         do {
             guard let sftp, SFTPTransfer.isPlain(item.name) else { return }
             let dir = Self.downloads.appendingPathComponent(UUID().uuidString)
-            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            // The file gets the same protection: no other start of a reading while the device is locked.
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.protectionKey: FileProtectionType.completeUnlessOpen])
             let url = dir.appendingPathComponent(item.name)
             try await SFTPTransfer.download(sftp, join(item.name), to: url)
             shareURL = url
@@ -174,7 +175,7 @@ struct SFTPView: View {
                 Image(systemName: it.isDir ? "folder.fill" : "doc").foregroundStyle(it.isDir ? NetTheme.accent : SwiftUI.Color.secondary).frame(width: 26)
                 VStack(alignment: .leading) {
                     Text(it.name).foregroundStyle(.primary)
-                    if !it.isDir, let s = it.size { Text(ByteCountFormatter.string(fromByteCount: Int64(s), countStyle: .file)).font(.caption).foregroundStyle(.secondary) }
+                    if !it.isDir, let s = it.size { Text(ByteCountFormatter.string(fromByteCount: Int64(clamping: s), countStyle: .file)).font(.caption).foregroundStyle(.secondary) }
                 }
                 Spacer()
                 if it.isDir { Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary) }

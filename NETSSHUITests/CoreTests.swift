@@ -78,7 +78,7 @@ final class CoreTests: ScreenTestCase {
         XCTAssertTrue(has("The server didn't accept the password", timeout: 20)); keep("Wrong password")
         XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] 'error 1' OR label CONTAINS 'NIOSSH'")).firstMatch.exists, "The message isn't written for people")
         // The right one, remembered: the next connection doesn't ask.
-        type(password, into: "Password"); row("Remember it on this").tap(); button("Connect").tap(); noSavedPassword()
+        type(password, into: "Password"); row("Remember password").tap(); button("Connect").tap(); noSavedPassword()
         run("echo in", writes: "asked", "in")
         // Started again without the wrong one, which would hide what the app saved.
         try start(); connect(trust: false)
@@ -91,9 +91,14 @@ final class CoreTests: ScreenTestCase {
         connect(); XCTAssertTrue(has("Password for \(user)@127.0.0.1", timeout: 20)); keep("Password question")
         type(password, into: "Password"); button("Connect").tap(); noSavedPassword()
         run("echo in", writes: "asked2", "in")
+        app.typeText("stty size > \(work)/size1\n"); eventually("The shell knows its size") { text("size1")?.isEmpty == false }
+        // The server may not touch the clipboard without a yes.
+        app.typeText("printf '\\033]52;c;aGVsbG8=\\a'\n")
+        XCTAssertTrue(has("copy to your clipboard?", timeout: 10), "The server's text was copied without asking"); keep("Clipboard question"); button("Don't Allow").tap()
         // Reconnect in the same session doesn't ask again.
         app.typeText("exit\n"); XCTAssertTrue(has("Session ended", timeout: 10)); keep("Session ended"); button("Reconnect").tap()
         run("echo again", writes: "again2", "again")
+        app.typeText("stty size > \(work)/size2\n"); eventually("The size is the same after Reconnect") { try text("size2") == text("size1") }
         button("Close session").tap(); open("Hosts"); row("Test server").tap()
         XCTAssertTrue(has("Password for \(user)@127.0.0.1", timeout: 20), "The password was remembered without being asked to"); button("Cancel").tap()
         eventually("Cancel closes the session") { !app.buttons["Close session"].exists }

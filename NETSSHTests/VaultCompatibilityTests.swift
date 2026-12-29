@@ -106,3 +106,29 @@ final class VaultCompatibilityTests: XCTestCase {
         XCTAssertEqual(Snippet(name: "x", script: "uptime").variables, [])
     }
 }
+
+/// The sync header lies in the user's cloud storage. Whatever it says, the key must be as strong as the format promises.
+final class SyncHeaderTests: XCTestCase {
+    private let salt = Data(repeating: 7, count: 16)
+    /// A header that opens with `key`, with these settings.
+    private func header(iter: Int = SyncCrypto.iter, kdf: String = "pbkdf2-sha256", salt: Data, key: Data) throws -> String {
+        let h = SyncCrypto.Header(kdf: kdf, iter: iter, salt: salt.base64EncodedString(), check: try SyncCrypto.seal(key, Data(SyncCrypto.check.utf8), aad: SyncCrypto.header))
+        return String(decoding: try JSONEncoder().encode(h), as: UTF8.self)
+    }
+
+    func testOwnHeaderOpensWithItsPasswordOnly() throws {
+        let made = try SyncCrypto.newHeader("correct horse")
+        XCTAssertEqual(SyncCrypto.open(made.text, password: "correct horse"), made.key)
+        XCTAssertNil(SyncCrypto.open(made.text, password: "wrong horse"))
+    }
+
+    func testSettingsOutOfRangeAreRefused() throws {
+        for n in [Int.min, -1, 0, 1, 1000, SyncCrypto.iter - 1, 5_000_001, Int(UInt32.max) + 1, Int.max] { XCTAssertNil(SyncCrypto.derive("pw", salt: salt, iter: n), "\(n)") }
+        XCTAssertNil(SyncCrypto.derive("pw", salt: Data(), iter: SyncCrypto.iter)); XCTAssertNil(SyncCrypto.derive("pw", salt: salt.prefix(15), iter: SyncCrypto.iter))
+        // Also when the header fits its own settings.
+        XCTAssertNil(SyncCrypto.open(try header(iter: 0, salt: salt, key: Data(count: 32)), password: "pw"))
+        let key = try XCTUnwrap(SyncCrypto.derive("pw", salt: salt))
+        XCTAssertEqual(SyncCrypto.open(try header(salt: salt, key: key), password: "pw"), key)
+        XCTAssertNil(SyncCrypto.open(try header(kdf: "none", salt: salt, key: key), password: "pw"))
+    }
+}

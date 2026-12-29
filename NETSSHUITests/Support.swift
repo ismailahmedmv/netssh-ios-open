@@ -208,7 +208,9 @@ class ScreenTestCase: XCTestCase {
     /// A short swipe in the part right of the sidebar, starting where no slider is.
     func swipeUpInForm() {
         if isMac { app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.55)).scroll(byDeltaX: 0, deltaY: -250); return }
-        let x = split ? 0.97 : 0.02
+        // On iPad a form is a sheet in the middle, and a drag beside it does nothing.
+        let sheet = split && app.descendants(matching: .any).matching(NSPredicate(format: "identifier == 'PopoverDismissRegion'")).firstMatch.exists
+        let x = sheet ? 0.74 : split ? 0.97 : 0.02
         let from = min(0.7, bottom / app.frame.height - 0.06), to = max(0.17, from - (app.keyboards.firstMatch.exists ? 0.2 : 0.35))   // not on the keyboard or the buttons above it
         app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: from)).press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: to)))
     }
@@ -245,6 +247,7 @@ class ScreenTestCase: XCTestCase {
     func open(_ page: String, file: StaticString = #filePath, line: UInt = #line) {
         if split {
             if isMac, page == "Hosts" { open("Logs", file: file, line: line) }   // leaves a group
+            if !isMac, app.keyboards.firstMatch.exists { hideKeyboard() }   // it covers the lower half of the sidebar
             let name = page == "Connections" ? "Quick Connect" : page
             let end = Date() + 10
             while Date() < end {
@@ -272,9 +275,19 @@ class ScreenTestCase: XCTestCase {
         else { find(app.staticTexts.matching(NSPredicate(format: "label == %@", page)), page, file: file, line: line).hit() }
         XCTAssertTrue(isOpen(page == "Logs" ? "Session logs" : page), "\(page) didn't open", file: file, line: line)
     }
+    /// The key at the bottom right of the iPad's keyboard.
+    private func hideKeyboard() {
+        let key = app.keyboards.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'hide keyboard' OR label CONTAINS[c] 'dismiss' OR identifier CONTAINS[c] 'dismiss'")).firstMatch
+        if key.exists, key.isHittable { key.tap() }
+        let end = Date() + 3
+        while app.keyboards.firstMatch.exists, Date() < end { RunLoop.current.run(until: Date() + 0.2) }
+    }
     /// Opens a group of the Hosts page.
     func openGroup(_ name: String, file: StaticString = #filePath, line: UInt = #line) {
-        open("Hosts", file: file, line: line); row(name, file: file, line: line).hit()
+        open("Hosts", file: file, line: line)
+        // With large text the list may still be scrolled down.
+        if split, !isMac { for _ in 0..<6 where !(app.staticTexts[name].firstMatch.exists && app.staticTexts[name].firstMatch.isHittable) { app.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.35)).press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.8))) } }
+        row(name, file: file, line: line).hit()
         XCTAssertTrue(isOpen(name), "The group \(name) didn't open", file: file, line: line)
     }
     /// Unfolds "More options" in New Host.

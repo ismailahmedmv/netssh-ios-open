@@ -27,6 +27,9 @@ A device never writes or deletes another device's file, except during compaction
 ```
 
 - Key = PBKDF2-HMAC-SHA256(password as UTF-8, salt, iter, 32 bytes).
+- A reader refuses a header unless `v` is 2, `kdf` is `pbkdf2-sha256`, `salt` has at least 16 bytes and `iter` is
+  between 210000 and 5000000. The file lies in cloud storage, so it must not be able to ask for a weaker key.
+  A key derivation that fails is an error, never a key.
 - A device that can open `check` has the right password. It then stores the 32-byte key (not the password)
   in its secure storage. On Apple devices the key can go in iCloud Keychain so other Apple devices skip the prompt.
 - If `vault.json` doesn't exist, the first device creates it ("Create Sync Password").

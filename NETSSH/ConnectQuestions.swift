@@ -36,7 +36,7 @@ extension Vault: SignInStore {
     private var hostKeyAnswer: CheckedContinuation<Bool, Never>?
     private var passwordAnswer: CheckedContinuation<PasswordAnswer?, Never>?
     private var closed = false
-    /// "Remember it" as last set, so it isn't lost when the password was wrong.
+    /// "Remember password" as last set, so it isn't lost when the password was wrong.
     var remember = false
     var asking: Bool { hostKey != nil || password != nil }
 
@@ -71,13 +71,15 @@ extension Vault: SignInStore {
     init(host: Host) { self.host = host }
 
     func open() async throws -> SSHClient {
-        if let client, client.isConnected { return client }
+        if let client, client.isConnected, borrowedIsFine { return client }
         close()
-        if let c = Sessions.shared.open.first(where: { $0.host.id == host.id && $0.connected })?.client { client = c; return c }
+        // Not one that is locked or may lock: it would open the server without asking.
+        if let s = Sessions.shared.open.first(where: { $0.host.id == host.id && $0.canShare }), let c = s.client { client = c; return c }
         let (c, jump) = try await signIn.connect(to: Vault.shared.host(host.id) ?? host)
         client = c; owned = [c] + [jump].compactMap { $0 }
         return c
     }
+    private var borrowedIsFine: Bool { !owned.isEmpty || Sessions.shared.open.contains { $0.client === client && $0.canShare } }
     func close() {
         let old = owned
         owned = []; client = nil
@@ -158,7 +160,7 @@ struct HostKeyCard: View {
     }
 }
 
-/// Asks for a password that isn't saved. It is saved only when "Remember it" is on, in the Keychain, and only after it worked.
+/// Asks for a password that isn't saved. It is saved only when "Remember password" is on, in the Keychain, and only after it worked.
 struct PasswordCard: View {
     let question: PasswordQuestion
     @State var remember: Bool
@@ -174,7 +176,7 @@ struct PasswordCard: View {
             SecureField("Password", text: $password).textContentType(.password).focused($focused).submitLabel(.go).onSubmit(connect)
                 .padding(12).background(SwiftUI.Color(uiColor: .tertiarySystemFill), in: .rect(cornerRadius: 10))
             Button { remember.toggle() } label: {
-                Label("Remember it on this \(Platform.deviceName)", systemImage: remember ? "checkmark.square.fill" : "square").frame(maxWidth: .infinity, minHeight: 32, alignment: .leading).contentShape(Rectangle())
+                Label("Remember password", systemImage: remember ? "checkmark.square.fill" : "square").frame(maxWidth: .infinity, minHeight: 32, alignment: .leading).contentShape(Rectangle())
             }.buttonStyle(.plain).font(.subheadline).accessibilityAddTraits(remember ? .isSelected : [])
             ButtonPair {
                 Button(role: .cancel) { answer(nil) } label: { Text("Cancel").wideLabel() }.buttonStyle(.bordered).keyboardShortcut(.cancelAction)

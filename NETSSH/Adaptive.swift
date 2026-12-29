@@ -33,6 +33,7 @@ struct SplitRootView: View {
     @EnvironmentObject var sessions: Sessions
     @Binding var selection: SidebarItem?
     @State var columns: NavigationSplitViewVisibility = .all
+    @Environment(\.dynamicTypeSize) var largest
 
     var body: some View {
         NavigationSplitView(columnVisibility: $columns) {
@@ -96,7 +97,7 @@ struct SplitRootView: View {
             Image(systemName: icon).font(.system(size: 15)).foregroundStyle(.white).frame(width: 26, height: 26).background(c, in: .rect(cornerRadius: 6))
             Text(t)
             Spacer()
-            if n > 0 { Text("\(n)").foregroundStyle(.secondary).font(.callout) }
+            if n > 0, !largest.isAccessibilitySize { Text("\(n)").foregroundStyle(.secondary).font(.callout) }   // the largest text needs the whole width for the name
         }
         .tag(item)
     }

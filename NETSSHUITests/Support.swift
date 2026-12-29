@@ -187,7 +187,8 @@ class ScreenTestCase: XCTestCase {
     /// behind those buttons counts as "hittable", but a tap there presses the button.
     private var bottom: CGFloat {
         var y = app.frame.maxY - 40
-        if app.keyboards.firstMatch.exists { y = min(y, app.keyboards.firstMatch.frame.minY) }
+        // On iPad the suggestions above the keys aren't part of the keyboard's frame.
+        if app.keyboards.firstMatch.exists { y = min(y, app.keyboards.firstMatch.frame.minY - (split ? app.frame.height * 0.09 : 0)) }
         let tabs = app.tabBars.firstMatch
         if tabs.exists, tabs.isHittable, tabs.frame.minY > app.frame.height / 2 { y = min(y, tabs.frame.minY) }
         for b in ["Save and Connect", "Save"].map({ app.buttons[$0].firstMatch }) where b.exists && b.frame.minY > app.frame.height * 0.3 { y = min(y, b.frame.minY) }
@@ -249,7 +250,8 @@ class ScreenTestCase: XCTestCase {
             if isMac, page == "Hosts" { open("Logs", file: file, line: line) }   // leaves a group
             if !isMac, app.keyboards.firstMatch.exists { hideKeyboard() }   // it covers the lower half of the sidebar
             let name = page == "Connections" ? "Quick Connect" : page
-            let end = Date() + 10
+            let end = Date() + (isMac ? 10 : 60)
+            var misses = 0
             while Date() < end {
                 let side = app.staticTexts.matching(NSPredicate(format: "label == %@", name)).allElementsBoundByIndex
                     .filter { $0.exists && $0.frame.minX < 200 && $0.isHittable }.max { $0.frame.minY < $1.frame.minY }
@@ -262,6 +264,13 @@ class ScreenTestCase: XCTestCase {
                     return
                 }
                 RunLoop.current.run(until: Date() + 0.3)
+                // With large text the sidebar is longer than the screen: look further down, then back up.
+                misses += 1
+                if !isMac, misses > 3 {
+                    let down = (misses - 4) % 14 < 6
+                    app.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: down ? 0.75 : 0.35))
+                        .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: down ? 0.35 : 0.75)))
+                }
             }
             keep("missing: \(page)"); XCTFail("“\(page)” isn't in the sidebar", file: file, line: line)
             return

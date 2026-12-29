@@ -1,5 +1,5 @@
 name: TestFlight, internal testers only
-run-name: ${{ inputs.upload && 'TestFlight upload' || 'TestFlight try-out, no upload' }}${{ inputs.platforms != 'ios mac' && format(', {0} only', inputs.platforms) || '' }}
+run-name: ${{ inputs.upload && format('TestFlight upload {0} ({1})', inputs.version, inputs.build) || 'TestFlight try-out, no upload' }}${{ inputs.platforms != 'ios mac' && format(', {0} only', inputs.platforms) || '' }}
 
 # Signs the iPhone and iPad app and the Mac app with the 27 SDKs and uploads them to TestFlight for internal testing only.
 # Nothing here can send a build to outside testers or to App Review.
@@ -12,12 +12,22 @@ run-name: ${{ inputs.upload && 'TestFlight upload' || 'TestFlight try-out, no up
 #   scripts/testflight.py, which waits for Apple and gives the build to the team's own testers.
 # - The iPhone and iPad app comes first. The Mac app starts once that is uploaded, also if it failed, because free Macs are scarce.
 # - It uploads only what has passed the tests and scans, and nothing that an earlier run gave to the testers already.
-# - The release script starts it with the commit, the notes and Upload. Started by hand, it is a try-out unless Upload is switched on.
+# - The release script starts it with the commit, the version, the build number, the notes and Upload. Started by hand, it is a
+#   try-out unless Upload is switched on.
+# - Build numbers: each version starts at 1 on the iPhone and iPad. Apple wants a number for the Mac app that keeps rising, also from
+#   one version to the next, so TestFlight shows this run's number plus 10 there. The app itself shows the short one everywhere.
+#   https://developer.apple.com/documentation/xcode/setting-the-next-build-number-for-xcode-cloud-builds
 on:
   workflow_dispatch:
     inputs:
       commit:
         description: The commit to build. It stops if main is at another one
+        type: string
+      version:
+        description: The version, for example 1.2. Needed for an upload
+        type: string
+      build:
+        description: Its build number for the testers. 1, 2, 3, and from 1 again for a new version. Needed for an upload
         type: string
       notes:
         description: What to test, for the testers
@@ -59,17 +69,23 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PLATFORMS: ${{ inputs.platforms }}
+          VERSION: ${{ inputs.version }}
+          BUILD: ${{ inputs.build }}
         run: |
+          [[ "$BUILD" =~ ^[1-9][0-9]{0,3}$ && "$VERSION" =~ ^[0-9]+(\.[0-9]+){1,2}$ ]] || { echo "::error::An upload needs a version like 1.2 and a build number like 1"; exit 1; }
+          gh api -H "Accept: application/vnd.github.raw" "repos/$GITHUB_REPOSITORY/contents/project.yml?ref=$GITHUB_SHA" | grep -qF "MARKETING_VERSION: \"$VERSION\"" \
+            || { echo "::error::This code isn't version $VERSION. Nothing was built."; exit 1; }
           TREE=$(gh api "repos/$GITHUB_REPOSITORY/git/commits/$GITHUB_SHA" --jq .tree.sha)
           for file in security.yml apple.yml; do
             passed=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$file/runs?status=success&per_page=100" --jq "[.workflow_runs[]
               | select(.head_commit.tree_id == \"$TREE\" and .head_repository.full_name == \"$GITHUB_REPOSITORY\")] | length")
             [ "$passed" -gt 0 ] || { echo "::error::$file hasn't passed for this code. Run it first. Nothing was built."; exit 1; }
           done
-          before=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/testflight.yml/runs?status=success&head_sha=$GITHUB_SHA" --jq "[.workflow_runs[]
-            | select(.display_title == \"TestFlight upload\" or (.display_title | startswith(\"TestFlight upload, \")) and
-              (\"$PLATFORMS\" == \"ios mac\" or .display_title == \"TestFlight upload, $PLATFORMS only\"))] | length")
-          [ "$before" = 0 ] || { echo "::error::The testers have this code already, at least one of the apps. Nothing was built."; exit 1; }
+          before=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/testflight.yml/runs?status=success&branch=main&per_page=100" --jq "[.workflow_runs[]
+            | select(.display_title | startswith(\"TestFlight upload\"))
+            | select(\"$PLATFORMS\" == \"ios mac\" or (.display_title | endswith(\" only\") | not) or (.display_title | endswith(\", $PLATFORMS only\")))
+            | select(.head_sha == \"$GITHUB_SHA\" or (.display_title | startswith(\"TestFlight upload $VERSION ($BUILD)\")))] | length")
+          [ "$before" = 0 ] || { echo "::error::The testers have this code or this build number already, at least one of the apps. Nothing was built."; exit 1; }
 
   archive-phone:
     name: Build without the key (${{ matrix.platform }})
@@ -84,10 +100,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # 1.1 build 2 came from a Mac, so numbers here start above it. A new number needs a new run, not a re-run.
+      # A new number needs a new run, not a re-run.
       - name: Archive
+        env:
+          BUILD: ${{ inputs.build || '1' }}
         run: |
-          scripts/archive-ios.sh "$PWD/NETSSH.xcarchive" "$((GITHUB_RUN_NUMBER + 10))" ${{ matrix.platform }}
+          [ ${{ matrix.platform }} = mac ] && NUMBER=$((GITHUB_RUN_NUMBER + 10)) || NUMBER=$BUILD
+          scripts/archive-ios.sh "$PWD/NETSSH.xcarchive" "$NUMBER" ${{ matrix.platform }} "$BUILD"
           tar -czf NETSSH.xcarchive.tgz NETSSH.xcarchive
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -197,9 +216,12 @@ jobs:
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
           ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
           NOTES: ${{ inputs.notes }}
+          VERSION: ${{ inputs.version }}
+          BUILD: ${{ inputs.build }}
         run: |
           set -o pipefail
-          python3 -I scripts/testflight.py "$((GITHUB_RUN_NUMBER + 10))" ${{ matrix.platform }} | tee -a "$GITHUB_STEP_SUMMARY"
+          [ ${{ matrix.platform }} = mac ] && NUMBER=$((GITHUB_RUN_NUMBER + 10)) || NUMBER=$BUILD
+          python3 -I scripts/testflight.py "$VERSION" "$NUMBER" ${{ matrix.platform }} | tee -a "$GITHUB_STEP_SUMMARY"
 
   archive-mac:
     name: Build without the key (${{ matrix.platform }})

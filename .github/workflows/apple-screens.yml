@@ -5,19 +5,29 @@ name: Screens on iPhone, iPad and Mac
 # a store or uploaded, and no secrets are used. The pictures show made-up hosts only.
 on:
   workflow_dispatch:
+    inputs:   # GitHub drops jobs that wait too long: start only those again, for example iphone ["core"], ipad [], mac []
+      iphone:
+        description: Parts to run on iPhone
+        default: '["core", "pictures", "checks", "random"]'
+      ipad:
+        description: Parts to run on iPad
+        default: '["core", "pictures", "checks", "random"]'
+      mac:
+        description: Parts to run on the Mac
+        default: '["pictures", "checks"]'
 
 permissions:
   contents: read
 
 concurrency:
-  group: apple-screens-${{ github.ref }}
+  group: apple-screens-${{ github.sha }}-${{ inputs.iphone }}-${{ inputs.ipad }}-${{ inputs.mac }}
   cancel-in-progress: true
 
 # iPhone first, then iPad, then the Mac: free Macs are scarce.
 jobs:
   build-iphone:
     name: build iphone   # for iPad too
-    if: ${{ !github.event.repository.private }}
+    if: ${{ !github.event.repository.private && (inputs.iphone != '[]' || inputs.ipad != '[]') }}
     runs-on: xcode-27
     timeout-minutes: 60
     env:
@@ -43,7 +53,7 @@ jobs:
   iphone:
     name: ${{ matrix.device }} ${{ matrix.part }}
     needs: build-iphone
-    if: ${{ !github.event.repository.private }}
+    if: ${{ inputs.iphone != '[]' }}
     runs-on: xcode-27
     timeout-minutes: 90
     strategy:
@@ -51,7 +61,7 @@ jobs:
       max-parallel: 5
       matrix:
         device: [iphone]
-        part: [core, pictures, checks, random]
+        part: ${{ fromJSON(inputs.iphone) }}
     steps: &screens
       - uses: actions/checkout@v7
         with:
@@ -78,20 +88,20 @@ jobs:
   ipad:
     name: ipad ${{ matrix.part }}
     needs: [build-iphone, iphone]
-    if: ${{ !cancelled() && needs.build-iphone.result == 'success' }}
+    if: ${{ !cancelled() && needs.build-iphone.result == 'success' && inputs.ipad != '[]' }}
     runs-on: xcode-27
     timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
         device: [ipad]
-        part: [core, pictures, checks, random]
+        part: ${{ fromJSON(inputs.ipad) }}
     steps: *screens
 
   build-mac:
     name: build mac
     needs: ipad
-    if: ${{ !cancelled() && !github.event.repository.private }}
+    if: ${{ !cancelled() && !github.event.repository.private && inputs.mac != '[]' }}
     runs-on: xcode-27
     timeout-minutes: 60
     env:
@@ -108,5 +118,5 @@ jobs:
       fail-fast: false
       matrix:
         device: [mac]
-        part: [pictures, checks]
+        part: ${{ fromJSON(inputs.mac) }}
     steps: *screens

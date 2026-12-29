@@ -2,7 +2,8 @@ name: iPhone, iPad and Mac
 
 # Builds the app and runs its tests on GitHub's standard Macs, which are free for public repositories.
 # Started by hand only: Actions > iPhone, iPad and Mac > Run workflow. It skips itself in a private repository, where
-# Mac time is paid. Nothing is signed or uploaded to a store, and no secrets are used.
+# Mac time is paid. Nothing is signed or uploaded to a store, and no secrets are used. iPhone and iPad come first and the Mac app
+# last, also when something before it failed, because free Macs are scarce.
 on:
   workflow_dispatch:
 
@@ -20,6 +21,15 @@ env:
     -skipPackagePluginValidation -skipMacroValidation CODE_SIGNING_ALLOWED=NO
 
 jobs:
+  helper:
+    name: TestFlight helper, against a pretend Apple
+    if: ${{ !github.event.repository.private }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - run: python3 scripts/testflight_test.py
+
   simulator:
     name: iPhone and iPad tests
     if: ${{ !github.event.repository.private }}
@@ -56,55 +66,36 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
-  release-build:
-    name: ${{ matrix.name }}
-    if: ${{ !github.event.repository.private }}
-    runs-on: xcode-27
-    timeout-minutes: 75
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: Mac build
-            destination: platform=macOS,variant=Mac Catalyst
-            file: mac
-    steps:
-      - uses: actions/checkout@v7
-      - name: Build the release version, unsigned
-        env:
-          DESTINATION: ${{ matrix.destination }}
-          LOG: build-ci/${{ matrix.file }}.log
-        run: |
-          mkdir -p build-ci
-          xcodebuild -version
-          xcodebuild build $FLAGS -configuration Release -destination "$DESTINATION" -derivedDataPath build-ci/dd \
-            > "$LOG" 2>&1 || { grep -E "error:" "$LOG" | sort -u | head -40; tail -40 "$LOG"; exit 1; }
-          tail -3 "$LOG"
-      - name: Keep the log if it failed
-        if: failure()
-        uses: actions/upload-artifact@v7
-        with:
-          name: ${{ matrix.file }}-log
-          path: build-ci/*.log
-          if-no-files-found: ignore
-          retention-days: 14
-
   device:
     name: iPhone and iPad device build
     if: ${{ !github.event.repository.private }}
     runs-on: xcode-27
     timeout-minutes: 90
-    steps:
+    strategy:
+      matrix:
+        platform: [ios]
+    steps: &archive
       - uses: actions/checkout@v7
       - name: Archive the release version, without a signing key
-        run: scripts/archive-ios.sh "$PWD/build-ci/NETSSH.xcarchive"
+        run: scripts/archive-ios.sh "$PWD/build-ci/NETSSH.xcarchive" "" ${{ matrix.platform }}
       - name: Check that this Xcode can make internal-only TestFlight builds
         run: xcodebuild -help > build-ci/help.txt 2>&1 || true; grep -A 3 testFlightInternalTestingOnly build-ci/help.txt
       - name: Keep the log if it failed
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: device-log
+          name: ${{ matrix.platform }}-log
           path: build-ci/*.log
           if-no-files-found: ignore
           retention-days: 14
+
+  mac:
+    name: Mac build
+    needs: [simulator, device]
+    if: ${{ !cancelled() && !github.event.repository.private }}
+    runs-on: xcode-27
+    timeout-minutes: 90
+    strategy:
+      matrix:
+        platform: [mac]
+    steps: *archive

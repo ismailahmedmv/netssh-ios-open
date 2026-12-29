@@ -34,7 +34,7 @@ class Apple(http.server.BaseHTTPRequestHandler):
         if url.path.startswith("/v1/reviewSubmissions/"):
             return self.answer({"data": [{"relationships": {"appStoreVersion": {"data": {"type": "appStoreVersions", "id": i}}}} for i in s.items]})
         if url.path == "/v1/builds":
-            assert query["filter[version]"] == "12.1"
+            assert (query["filter[preReleaseVersion.version]"], query["filter[version]"]) == ("1.2", "3.1")
             state = s.builds.pop(0) if len(s.builds) > 1 else s.builds[0]
             return self.answer({"data": [{"id": "b1", "attributes": {"processingState": state, "buildAudienceType": s.audience, "usesNonExemptEncryption": s.encryption}}] if state else []})
         if url.path.endswith("/appStoreVersionLocalizations"):
@@ -68,7 +68,7 @@ class AppStore(unittest.TestCase):
     def run_it(self, action="submit", notes="A new list.", wait="5"):
         env = {"PATH": os.environ["PATH"], "ASC_API": f"http://127.0.0.1:{self.apple.server_port}", "ASC_KEY_ID": "K", "ASC_ISSUER_ID": "I",
                "ASC_KEY_P8": self.key, "NOTES": notes, "ASC_PAUSE": "0", "ASC_WAIT": wait}
-        done = subprocess.run([sys.executable, "-I", SCRIPT, action, "1.2", "12.1", "ios"], env=env, capture_output=True, text=True, timeout=60)
+        done = subprocess.run([sys.executable, "-I", SCRIPT, action, "1.2", "ios", *(["3.1"] if action == "submit" else [])], env=env, capture_output=True, text=True, timeout=60)
         self.assertNotIn("PRIVATE", done.stdout + done.stderr)
         self.assertNotIn("Traceback", done.stderr)
         return done
@@ -83,7 +83,7 @@ class AppStore(unittest.TestCase):
         self.apple.builds = [None, "PROCESSING", "VALID"]
         done = self.run_it()
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-        self.assertIn("1.2 (build 12.1) is with App Review", done.stdout)
+        self.assertIn("1.2 (build 3.1) is with App Review", done.stdout)
         text = lambda i: ("PATCH", f"/v1/appStoreVersionLocalizations/{i}", {"type": "appStoreVersionLocalizations", "id": i, "attributes": {"whatsNew": "A new list."}})
         app = {"app": {"data": {"type": "apps", "id": "6841835588"}}}
         self.assertEqual(self.apple.writes, [

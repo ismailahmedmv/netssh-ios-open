@@ -7,7 +7,8 @@ run-name: App Store ${{ inputs.action == 'send' && 'live' || inputs.action == 'u
 # - The environment "live" makes the run wait until its reviewer, the owner, approves it on GitHub. It must allow only the main branch.
 #   Nothing is uploaded or sent before that: the job "tap" checks that the owner approved this run, and the later ones need that job.
 # - The testers' build can't go to the App Store, because it's marked for internal testing only. So this builds the same commit again,
-#   without that mark. The testers' build 12 becomes 12.1 in the store.
+#   without that mark. The testers' build 1 becomes 1.1 in the store. The Mac app has its own, rising number (see testflight.yml): 16
+#   becomes 16.1. The app itself shows the testers' number.
 # - The Apple key is the one in the environment "testflight". No new key. The jobs that have it run only scripts/sign-apple.sh and
 #   scripts/app-store.py. The job that builds the app and its packages has no key.
 # - The iPhone and iPad app comes first. The Mac app starts once that is uploaded, also if it failed.
@@ -59,6 +60,7 @@ jobs:
       contents: read
     outputs:
       commit: ${{ steps.find.outputs.commit }}
+      mac: ${{ steps.find.outputs.mac }}
     steps:
       - id: find
         env:
@@ -69,13 +71,15 @@ jobs:
           ACTION: ${{ inputs.action }}
           PLATFORMS: ${{ inputs.platforms }}
         run: |
-          [[ "$BUILD" =~ ^[0-9]{1,6}$ && "$VERSION" =~ ^[0-9]+(\.[0-9]+){1,2}$ ]] || { echo "::error::The build is a number and the version looks like 1.2"; exit 1; }
-          commit=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/testflight.yml/runs?status=success&branch=main&per_page=100" --jq "[.workflow_runs[]
-            | select(.run_number + 10 == $BUILD and (.display_title == \"TestFlight upload\" or .display_title == \"TestFlight upload, $PLATFORMS only\"))][0].head_sha // \"\"")
-          [ -n "$commit" ] || { echo "::error::No finished upload to the testers has build $BUILD."; exit 1; }
+          [[ "$BUILD" =~ ^[1-9][0-9]{0,3}$ && "$VERSION" =~ ^[0-9]+(\.[0-9]+){1,2}$ ]] || { echo "::error::The build is a number and the version looks like 1.2"; exit 1; }
+          found=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/testflight.yml/runs?status=success&branch=main&per_page=100" --jq "[.workflow_runs[]
+            | select(.display_title == \"TestFlight upload $VERSION ($BUILD)\" or .display_title == \"TestFlight upload $VERSION ($BUILD), $PLATFORMS only\")
+            | \"\(.head_sha) \(.run_number + 10)\"][0] // \"\"")
+          [ -n "$found" ] || { echo "::error::No finished upload to the testers is $VERSION ($BUILD)."; exit 1; }
+          read -r commit mac <<< "$found"
           gh api -H "Accept: application/vnd.github.raw" "repos/$GITHUB_REPOSITORY/contents/project.yml?ref=$commit" | grep -qF "MARKETING_VERSION: \"$VERSION\"" \
             || { echo "::error::Build $BUILD isn't version $VERSION."; exit 1; }
-          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+          { echo "commit=$commit"; echo "mac=$mac"; } >> "$GITHUB_OUTPUT"
           { echo "## $VERSION, build $BUILD, $([ "$ACTION" = send ] && echo "for everyone on the App Store" || echo "not sent to App Review ($ACTION)")"; echo "Code: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commit/$commit"
             echo; echo "What's new:"; echo; printf '%s\n' "$NOTES" | sed 's/^/> /'; } >> "$GITHUB_STEP_SUMMARY"
 
@@ -98,14 +102,13 @@ jobs:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
           ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
-          BUILD: ${{ inputs.build }}
           VERSION: ${{ inputs.version }}
           NOTES: ${{ inputs.notes }}
           PLATFORMS: ${{ inputs.platforms }}
         run: |
           set -o pipefail
           for platform in $PLATFORMS; do
-            python3 -I scripts/app-store.py look "$VERSION" "$BUILD.1" "$platform" | tee -a "$GITHUB_STEP_SUMMARY"
+            python3 -I scripts/app-store.py look "$VERSION" "$platform" | tee -a "$GITHUB_STEP_SUMMARY"
           done
 
   tap:
@@ -146,8 +149,9 @@ jobs:
       - name: Archive
         env:
           BUILD: ${{ inputs.build }}
+          NUMBER: ${{ matrix.platform == 'mac' && needs.check.outputs.mac || inputs.build }}.1
         run: |
-          scripts/archive-ios.sh "$PWD/NETSSH.xcarchive" "$BUILD.1" ${{ matrix.platform }}
+          scripts/archive-ios.sh "$PWD/NETSSH.xcarchive" "$NUMBER" ${{ matrix.platform }} "$BUILD"
           tar -czf NETSSH.xcarchive.tgz NETSSH.xcarchive
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -193,7 +197,7 @@ jobs:
 
   submit-phone:   # running it again uploads nothing
     name: Wait for Apple, then send it to App Review (${{ matrix.platform }})
-    needs: [tap, upload-phone]
+    needs: [check, tap, upload-phone]
     if: ${{ !cancelled() && inputs.action == 'send' && needs.tap.result == 'success' && needs.upload-phone.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -213,12 +217,12 @@ jobs:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
           ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
-          BUILD: ${{ inputs.build }}
+          NUMBER: ${{ matrix.platform == 'mac' && needs.check.outputs.mac || inputs.build }}.1
           VERSION: ${{ inputs.version }}
           NOTES: ${{ inputs.notes }}
         run: |
           set -o pipefail
-          python3 -I scripts/app-store.py submit "$VERSION" "$BUILD.1" ${{ matrix.platform }} | tee -a "$GITHUB_STEP_SUMMARY"
+          python3 -I scripts/app-store.py submit "$VERSION" ${{ matrix.platform }} "$NUMBER" | tee -a "$GITHUB_STEP_SUMMARY"
 
   archive-mac:
     name: Build without the key (${{ matrix.platform }})
@@ -249,7 +253,7 @@ jobs:
 
   submit-mac:
     name: Wait for Apple, then send it to App Review (${{ matrix.platform }})
-    needs: [tap, upload-mac]
+    needs: [check, tap, upload-mac]
     if: ${{ !cancelled() && inputs.action == 'send' && needs.tap.result == 'success' && needs.upload-mac.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60

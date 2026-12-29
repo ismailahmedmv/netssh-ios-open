@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Sends a finished version to App Review. It goes live for everyone by itself when Apple approves it.
 
-    app-store.py look VERSION BUILD ios|mac      stops if this version can't be sent now. It changes nothing
-    app-store.py submit VERSION BUILD ios|mac    waits until Apple has processed the build, then sends it
+    app-store.py look VERSION ios|mac            stops if this version can't be sent now. It changes nothing
+    app-store.py submit VERSION ios|mac BUILD    waits until Apple has processed the build, then sends it
 
 Both need ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8 and NOTES: what's new, for everyone. Used by .github/workflows/app-store.yml, which waits for the owner's tap first.
 It never answers a question from Apple, never removes or replaces a version that is waiting or was refused, and never changes the
@@ -59,10 +59,11 @@ def look(version, platform):
     return ours, False, bool(was_live)
 
 
-def wait_for_build(build, platform):
+def wait_for_build(version, build, platform):
     end, last = time.time() + apple.WAIT, None
     while True:
-        found = apple.call("GET", "/v1/builds", {"filter[app]": apple.APP, "filter[version]": build, "filter[preReleaseVersion.platform]": platform})["data"]
+        found = apple.call("GET", "/v1/builds", {"filter[app]": apple.APP, "filter[preReleaseVersion.version]": version,
+                                                   "filter[version]": build, "filter[preReleaseVersion.platform]": platform})["data"]
         state = found[0]["attributes"]["processingState"] if found else "not there yet"
         if state == "VALID":
             break
@@ -85,7 +86,7 @@ def submit(version, build_number, platform, notes):
     ours, sent, was_live = look(version, platform)
     if sent:
         return f"{version} was sent already: {ours['attributes']['appVersionState']}."
-    build = wait_for_build(build_number, platform)
+    build = wait_for_build(version, build_number, platform)
     if not ours:
         ours = apple.call("POST", "/v1/appStoreVersions", body=item(
             "appStoreVersions", attributes={"platform": platform, "versionString": version, "releaseType": "AFTER_APPROVAL"}, app=("apps", apple.APP)))["data"]
@@ -114,7 +115,7 @@ def submit(version, build_number, platform, notes):
         "" if was_live else " Apple shows no What's New for a first version, so that text wasn't used.")
 
 
-def main(action, version, build, name):
+def main(action, version, name, build=None):
     platform, label = apple.PLATFORMS[name]
     notes = os.environ.get("NOTES", "").strip()
     try:
@@ -131,6 +132,6 @@ def main(action, version, build, name):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 5 or sys.argv[1] not in ("look", "submit") or sys.argv[4] not in apple.PLATFORMS:
+    if len(sys.argv) != {"look": 4, "submit": 5}.get("".join(sys.argv[1:2])) or sys.argv[3] not in apple.PLATFORMS:
         sys.exit(__doc__)
     main(*sys.argv[1:])

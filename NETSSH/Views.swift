@@ -14,7 +14,7 @@ struct NETSSHApp: App {
     /// Not a date: the user could set the clock back.
     @State var backgroundedAt: ContinuousClock.Instant?
 
-    init() { CrashReporting.apply(Vault.shared); BackupRows.removeOldFile(); SFTPModel.removeOldDownloads() }
+    init() { CrashReporting.apply(Vault.shared); BackupRows.removeOldFile(); SFTPModel.removeOldDownloads(); MacAway.shared.start() }
 
     var body: some Scene {
         WindowGroup {
@@ -1663,6 +1663,8 @@ struct LockView: View {
     @State var wrong = false
     @State var shake: CGFloat = 0
     @State var asking = false
+    @State var autoAsked = false
+    @ObservedObject var macAway = MacAway.shared
     @Environment(\.accessibilityReduceMotion) var reduceMotion
     /// A wait of more than a minute means the clock was moved back. It is ignored, or it could last for days.
     var waitUntil: Date? { let d = Date(timeIntervalSince1970: waitStamp); return d.timeIntervalSinceNow > 61 ? nil : d }
@@ -1684,7 +1686,13 @@ struct LockView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(.background)
-        .onAppear { if v.settings.useFaceID { faceID() } }
+        .onAppear { autoAsk() }
+        .onChange(of: macAway.away) { _, away in if !away { autoAsk() } }
+    }
+    /// Asks once on its own, but not while a Mac's user is in another app.
+    func autoAsk() {
+        guard v.settings.useFaceID, !macAway.away, !autoAsked else { return }
+        autoAsked = true; faceID()
     }
     func check(_ p: String) {
         if let w = waitUntil, w > Date() { pin = ""; return }
@@ -1700,11 +1708,12 @@ struct LockView: View {
         // One prompt at a time: a second evaluatePolicy while one is showing cancels both.
         guard !asking else { return }
         asking = true
+        MacAway.shared.questionOpens()
         let ctx = LAContext()
         // Face ID first, then the device passcode (the Mac login password on a Mac without Touch ID).
         // Face ID alone left people stuck once it locked itself out after failed scans.
         ctx.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Unlock NET SSH") { ok, _ in
-            DispatchQueue.main.async { asking = false; if ok { attempts = 0; waitStamp = 0; AppLock.shared.openedByOwner = true; locked = false } }
+            DispatchQueue.main.async { asking = false; MacAway.shared.questionClosed(ok: ok); if ok { attempts = 0; waitStamp = 0; AppLock.shared.openedByOwner = true; locked = false } }
         }
     }
 }

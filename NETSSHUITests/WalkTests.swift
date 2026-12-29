@@ -126,6 +126,47 @@ final class WalkTests: ScreenTestCase {
         openGroup("Production"); XCTAssertTrue(has("Web Server"))
     }
 
+    /// Both locks start when the user goes to another app, hides NET SSH or closes its window. Only on a Mac, where the app may never
+    /// be told that it is in the background. Not here: sleep, and an unlock with Touch ID or the password.
+    func testMacLocks() throws {
+        guard isMac else { throw XCTSkip("Only on a Mac") }
+        let finder = XCUIApplication(bundleIdentifier: "com.apple.finder")
+        func back() {
+            app.activate(); XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10))
+            if !app.windows.firstMatch.waitForExistence(timeout: 3) { XCUIApplication(bundleIdentifier: "com.apple.dock").icons["NET SSH"].click() }
+        }
+        /// Goes away for so many seconds and comes back. The picture shows what others can read meanwhile.
+        func away(_ keys: String? = nil, seconds: TimeInterval = 3, picture: String? = nil, locks: String? = nil) {
+            if let keys { app.typeKey(keys, modifierFlags: .command) }
+            if keys == "w" { XCTAssertTrue(app.windows.firstMatch.waitForNonExistence(timeout: 5), "The window didn't close") }
+            finder.activate(); RunLoop.current.run(until: Date() + seconds)
+            if let picture { keep(picture) }
+            if let locks { XCTAssertTrue(has(locks, timeout: 2), "Doesn't lock while another app is in front") }
+            back()
+        }
+        // No PIN: this unsigned app can't use the Mac's Keychain. The lock asks for the Mac's password, and the next start takes that away.
+        func startWithLock(minutes: Int) throws {
+            var v = TestVault.filled(); v.settings["autoLockMinutes"] = minutes
+            try start(v); open("Settings"); flip("Use Touch ID or Password"); XCTAssertFalse(has("NET SSH is locked", timeout: 1))
+        }
+        for (keys, what) in [(nil, "another app in front"), ("h", "hiding the app"), ("w", "closing the window")] as [(String?, String)] {
+            try startWithLock(minutes: 0); away(keys); XCTAssertTrue(has("NET SSH is locked"), "Not locked after \(what)"); keep("Mac locked - \(what)")
+        }
+        try startWithLock(minutes: 1)
+        away(seconds: 5); XCTAssertFalse(has("NET SSH is locked", timeout: 2), "Locked too early")
+        away(seconds: 62); XCTAssertTrue(has("NET SSH is locked"), "Not locked after a minute")
+
+        // A session: this address answers with "refused", and the session stays open.
+        var v = TestVault(); v.settings["sessionLock"] = true; v.settings["sessionLockMinutes"] = 0
+        v.hosts = [TestVault.host("Nobody home", "127.0.0.1", port: 9)]
+        for keys in [nil, "h"] as [String?] {
+            try start(v); open("Hosts"); row("Nobody home").hit()
+            XCTAssertTrue(has("Try Again", timeout: 20)); XCTAssertFalse(has("Session locked", timeout: 1))
+            away(keys, picture: keys == nil ? "Mac session behind another app" : nil, locks: keys == nil ? "Session locked" : nil); XCTAssertTrue(has("Session locked"), "The session isn't locked")
+        }
+        keep("Mac session locked")
+    }
+
     /// Everything the app saved in 1.0 is still there after the update.
     func testUpdateFromVersion10() throws {
         let old = VaultFrom10.json

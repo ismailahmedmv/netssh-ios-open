@@ -20,6 +20,7 @@ final class LockCurtain {
     private var window: UIWindow?
     private var active = true
     private var terminalHadKeyboard = false
+    private var tries = 0
 
     private init() {
         // Safety net: if SwiftUI ever misses the change back to active, the blur must not stay up.
@@ -34,7 +35,7 @@ final class LockCurtain {
 
     /// Call when the app becomes active or inactive.
     func update(active: Bool) {
-        self.active = active
+        self.active = active; tries = 0
         refresh()
     }
 
@@ -55,8 +56,9 @@ final class LockCurtain {
             if let scene {
                 window = makeWindow(wanted, in: scene)
                 cover = wanted
-            } else {
-                // Cold start: the scene isn't connected yet. Try again in a moment.
+            } else if tries < 50 {
+                // Cold start: the scene isn't connected yet. Try again in a moment. On a Mac the window may be closed: the next one calls update().
+                tries += 1
                 Task { @MainActor in
                     try? await Task.sleep(for: .milliseconds(100))
                     self.refresh()

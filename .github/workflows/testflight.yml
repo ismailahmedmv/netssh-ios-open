@@ -84,8 +84,17 @@ jobs:
           before=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/testflight.yml/runs?status=success&branch=main&per_page=100" --jq "[.workflow_runs[]
             | select(.display_title | startswith(\"TestFlight upload\"))
             | select(\"$PLATFORMS\" == \"ios mac\" or (.display_title | endswith(\" only\") | not) or (.display_title | endswith(\", $PLATFORMS only\")))
-            | select(.head_sha == \"$GITHUB_SHA\" or (.display_title | startswith(\"TestFlight upload $VERSION ($BUILD)\")))] | length")
-          [ "$before" = 0 ] || { echo "::error::The testers have this code or this build number already, at least one of the apps. Nothing was built."; exit 1; }
+            | select(.head_sha == \"$GITHUB_SHA\")] | length")
+          [ "$before" = 0 ] || { echo "::error::The testers have this code already, at least one of the apps. Nothing was built."; exit 1; }
+          # A number is used up once an upload has begun with it, however that ended: Apple may have the build, and it holds other code.
+          for run in $(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/testflight.yml/runs?branch=main&per_page=100" --jq ".workflow_runs[]
+            | select(.id != $GITHUB_RUN_ID and (.display_title | startswith(\"TestFlight upload $VERSION ($BUILD)\"))) | .id"); do
+            for platform in $PLATFORMS; do
+              begun=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs?filter=all&per_page=100" --jq "[.jobs[]
+                | select(.name == \"Sign and upload ($platform)\" and (.steps | length) > 0)] | length")
+              [ "$begun" = 0 ] || { echo "::error::$VERSION ($BUILD) was used before for $platform. Take the next number. Nothing was built."; exit 1; }
+            done
+          done
 
   archive-phone:
     name: Build without the key (${{ matrix.platform }})

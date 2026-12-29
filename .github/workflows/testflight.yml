@@ -1,5 +1,5 @@
 name: TestFlight, internal testers only
-run-name: ${{ inputs.upload && 'TestFlight upload' || 'TestFlight try-out, no upload' }}
+run-name: ${{ inputs.upload && 'TestFlight upload' || 'TestFlight try-out, no upload' }}${{ inputs.platforms != 'ios mac' && format(', {0} only', inputs.platforms) || '' }}
 
 # Signs the iPhone and iPad app and the Mac app with the 27 SDKs and uploads them to TestFlight for internal testing only.
 # Nothing here can send a build to outside testers or to App Review.
@@ -12,7 +12,7 @@ run-name: ${{ inputs.upload && 'TestFlight upload' || 'TestFlight try-out, no up
 #   Apple and gives the build to the team's own testers.
 # - The iPhone and iPad app comes first. The Mac app starts once that is uploaded, also if it failed, because free Macs are scarce.
 # - It uploads only what has passed the tests and scans, and nothing that an earlier run gave to the testers already.
-# - The release script starts it with all three inputs. Started by hand, it is a try-out unless Upload is switched on.
+# - The release script starts it with the commit, the notes and Upload. Started by hand, it is a try-out unless Upload is switched on.
 on:
   workflow_dispatch:
     inputs:
@@ -22,6 +22,11 @@ on:
       notes:
         description: What to test, for the testers
         type: string
+      platforms:
+        description: Which apps
+        type: choice
+        options: [ios mac, ios, mac]
+        default: ios mac
       upload:
         description: Upload. Off = build and sign, then stop
         type: boolean
@@ -53,7 +58,7 @@ jobs:
         if: ${{ inputs.upload }}
         env:
           GH_TOKEN: ${{ github.token }}
-          TITLE: TestFlight upload
+          PLATFORMS: ${{ inputs.platforms }}
         run: |
           TREE=$(gh api "repos/$GITHUB_REPOSITORY/git/commits/$GITHUB_SHA" --jq .tree.sha)
           for file in security.yml apple.yml; do
@@ -62,12 +67,14 @@ jobs:
             [ "$passed" -gt 0 ] || { echo "::error::$file hasn't passed for this code. Run it first. Nothing was built."; exit 1; }
           done
           before=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/testflight.yml/runs?status=success&head_sha=$GITHUB_SHA" --jq "[.workflow_runs[]
-            | select(.display_title == \"$TITLE\")] | length")
-          [ "$before" = 0 ] || { echo "::error::The testers have this code already. Nothing was built."; exit 1; }
+            | select(.display_title == \"TestFlight upload\" or (.display_title | startswith(\"TestFlight upload, \")) and
+              (\"$PLATFORMS\" == \"ios mac\" or .display_title == \"TestFlight upload, $PLATFORMS only\"))] | length")
+          [ "$before" = 0 ] || { echo "::error::The testers have this code already, at least one of the apps. Nothing was built."; exit 1; }
 
   archive-phone:
     name: Build without the key (${{ matrix.platform }})
     needs: check
+    if: ${{ inputs.platforms != 'mac' }}
     runs-on: xcode-27
     timeout-minutes: 90
     strategy:
@@ -152,7 +159,7 @@ jobs:
   archive-mac:
     name: Build without the key (${{ matrix.platform }})
     needs: [check, upload-phone]
-    if: ${{ !cancelled() && needs.check.result == 'success' }}
+    if: ${{ !cancelled() && needs.check.result == 'success' && inputs.platforms != 'ios' }}
     runs-on: xcode-27
     timeout-minutes: 90
     strategy:

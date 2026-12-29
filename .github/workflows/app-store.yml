@@ -67,10 +67,11 @@ jobs:
           VERSION: ${{ inputs.version }}
           NOTES: ${{ inputs.notes }}
           ACTION: ${{ inputs.action }}
+          PLATFORMS: ${{ inputs.platforms }}
         run: |
           [[ "$BUILD" =~ ^[0-9]{1,6}$ && "$VERSION" =~ ^[0-9]+(\.[0-9]+){1,2}$ ]] || { echo "::error::The build is a number and the version looks like 1.2"; exit 1; }
           commit=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/testflight.yml/runs?status=success&branch=main&per_page=100" --jq "[.workflow_runs[]
-            | select(.run_number + 10 == $BUILD and .display_title == \"TestFlight upload\")][0].head_sha // \"\"")
+            | select(.run_number + 10 == $BUILD and (.display_title == \"TestFlight upload\" or .display_title == \"TestFlight upload, $PLATFORMS only\"))][0].head_sha // \"\"")
           [ -n "$commit" ] || { echo "::error::No finished upload to the testers has build $BUILD."; exit 1; }
           gh api -H "Accept: application/vnd.github.raw" "repos/$GITHUB_REPOSITORY/contents/project.yml?ref=$commit" | grep -qF "MARKETING_VERSION: \"$VERSION\"" \
             || { echo "::error::Build $BUILD isn't version $VERSION."; exit 1; }

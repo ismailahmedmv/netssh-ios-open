@@ -91,7 +91,8 @@ targets:
         TEST_HOST: "$(BUILT_PRODUCTS_DIR)/NET SSH.app/NET SSH"
         BUNDLE_LOADER: "$(TEST_HOST)"
   NETSSHUITests:
-    # Accessibility audit of every main screen (scripts/a11y-audit.sh). Not run by scripts/test.sh.
+    # Screen tests: pictures, a walk through every page, accessibility, the core against a throwaway SSH server, random
+    # taps (scripts/ui-tests.sh). Not run by scripts/test.sh.
     type: bundle.ui-testing
     platform: iOS
     sources: [NETSSHUITests]
@@ -101,4 +102,6 @@ targets:
       base:
         GENERATE_INFOPLIST_FILE: YES
         PRODUCT_BUNDLE_IDENTIFIER: com.picad.netssh.uitests
+        TARGETED_DEVICE_FAMILY: "1,2,6"
+        SUPPORTS_MACCATALYST: YES
         TEST_TARGET_NAME: NETSSH

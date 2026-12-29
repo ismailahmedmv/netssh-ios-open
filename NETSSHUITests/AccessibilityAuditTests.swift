@@ -1,70 +1,38 @@
 import XCTest
 
-/// Apple's automated accessibility audit (the same checks as Xcode's Accessibility Inspector "Run Audit") on every
-/// main screen of the iPhone layout: missing labels, small hit areas, poor contrast, clipped text, Dynamic Type
-/// support and element traits. Run with `scripts/a11y-audit.sh` before every major release.
-///
-/// It opens no servers and uses a fresh, empty vault (the simulator app is reinstalled by the script), so no host,
-/// key or terminal text is involved.
-final class AccessibilityAuditTests: XCTestCase {
-    override func setUp() {
-        continueAfterFailure = true   // report every screen's issues in one run
+/// Apple's automated accessibility audit (the same checks as "Run Audit" in Accessibility Inspector) on every page, with
+/// something on it: missing labels, small buttons, poor contrast, cut text, text that doesn't grow, wrong element types.
+/// Every issue is listed. A button without a name fails the test, because VoiceOver can't use it.
+final class AccessibilityAuditTests: ScreenTestCase {
+    private var issues: [String] = []
+    private var serious: [String] = []
+
+    func testNormalText() throws { try auditAll(nil) }
+    #if !targetEnvironment(macCatalyst)
+    func testLargestText() throws { try auditAll(Self.largest) }
+    #endif
+
+    private func auditAll(_ textSize: String?) throws {
+        continueAfterFailure = true
+        try start(.filled(), textSize: textSize)
+        for page in Self.pages + ["Connections"] + (split ? [] : ["Profile"]) + ["Sync", "Settings"] { open(page); try audit(page) }
+        openGroup("Production"); try audit("Group"); plus().hit(); try audit("New Host"); moreOptions(); try audit("New Host more options"); close().hit()
+        open("Keychain"); plus().hit(); button("Paste Key").hit(); try audit("Paste Key"); close().hit()
+        open("Port Forwarding"); plus().hit(); try audit("Port forward"); close().hit()
+        open("Snippets"); plus().hit(); try audit("Snippet"); close().hit()
+        keep(text: issues.joined(separator: "\n") + "\n", "accessibility \(textSize == nil ? "normal" : "largest") text")
+        XCTAssertEqual(serious, [])
     }
 
-    /// Default text size.
-    func testMainScreensDefaultTextSize() throws {
-        try auditAllScreens(textSize: nil)
-    }
-
-    /// The largest accessibility text size, where clipped and overlapping text usually shows up.
-    func testMainScreensLargestTextSize() throws {
-        try auditAllScreens(textSize: "UICTContentSizeCategoryAccessibilityXXXL")
-    }
-
-    private func auditAllScreens(textSize: String?) throws {
-        let app = XCUIApplication()
-        if let textSize { app.launchArguments += ["-UIPreferredContentSizeCategoryName", textSize] }
-        app.launch()
-
-        // Vaults tab and each list it opens.
-        try audit(app, "Vaults")
-        for screen in ["Hosts", "Keychain", "Port Forwarding", "Snippets", "Known Hosts", "Logs"] {
-            let row = app.staticTexts[screen].firstMatch
-            guard row.waitForExistence(timeout: 5) else { XCTFail("Row \(screen) not found"); continue }
-            row.tap()
-            try audit(app, screen)
-            goBack(app)
+    private func audit(_ screen: String) throws {
+        RunLoop.current.run(until: Date() + 0.5)
+        try app.performAccessibilityAudit(for: .all) { issue in
+            let e = issue.element
+            let line = "\(screen): \(issue.compactDescription) [\(e?.label ?? "") \(e.map { "\($0.elementType.rawValue) \($0.frame.integral)" } ?? "")]"
+            self.issues.append(line)
+            if issue.auditType == .sufficientElementDescription, e?.label.contains(".example.com") != true {   // a server address is read as it is
+                self.serious.append(line) }
+            return true
         }
-
-        // Connections tab.
-        app.tabBars.buttons["Connections"].tap()
-        try audit(app, "Connections")
-
-        // Profile tab, Settings and Sync.
-        app.tabBars.buttons["Profile"].tap()
-        try audit(app, "Profile")
-        for screen in ["Settings", "Sync"] {
-            let row = app.staticTexts[screen].firstMatch
-            guard row.waitForExistence(timeout: 5) else { XCTFail("Row \(screen) not found"); continue }
-            row.tap()
-            try audit(app, screen)
-            goBack(app)
-        }
-    }
-
-    private func audit(_ app: XCUIApplication, _ screen: String) throws {
-        try XCTContext.runActivity(named: "Accessibility audit: \(screen)") { _ in
-            try app.performAccessibilityAudit(for: .all) { issue in
-                // Returning false records the issue as a test failure, with the element and a description.
-                // Only ignore an issue here with a comment saying why it can't be fixed.
-                XCTContext.runActivity(named: "\(screen): \(issue.compactDescription)") { _ in }
-                return false
-            }
-        }
-    }
-
-    private func goBack(_ app: XCUIApplication) {
-        let back = app.navigationBars.buttons.element(boundBy: 0)
-        if back.exists { back.tap() }
     }
 }

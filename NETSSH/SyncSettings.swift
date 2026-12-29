@@ -347,7 +347,7 @@ struct SyncSettingsView: View {
                     Button { c.provider = p } label: {
                         HStack(spacing: 12) {
                             Image(systemName: p.icon).frame(width: 28).foregroundStyle(.tint)
-                            VStack(alignment: .leading) { Text(p.title).foregroundStyle(.primary); Text(p.detail).font(.caption).foregroundStyle(.secondary) }
+                            VStack(alignment: .leading) { Text(p.title).foregroundStyle(.primary); Text(p.detail).font(.caption).foregroundStyle(SwiftUI.Color.secondary) }
                             Spacer()
                             if c.provider == p { Image(systemName: "checkmark").foregroundStyle(.tint).fontWeight(.semibold) }
                         }

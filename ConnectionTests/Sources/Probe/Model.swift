@@ -14,3 +14,14 @@ struct PortForward: Codable, Identifiable, Hashable {
     var destinationPort: Int = 80
     var enabled: Bool?
 }
+
+/// The fields that signing in uses.
+struct Host: Identifiable {
+    var id = UUID()
+    var label = ""
+    var hostname = "127.0.0.1"
+    var port = 22
+    var username = ""
+    var jumpHostID: UUID?
+    var title: String { label.isEmpty ? hostname : label }
+}

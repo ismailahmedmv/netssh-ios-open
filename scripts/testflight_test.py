@@ -22,7 +22,8 @@ class Apple(http.server.BaseHTTPRequestHandler):
         s.tokens.append(self.headers["Authorization"].split()[1])
         platform = query.get("filter[preReleaseVersion.platform]") or query.get("filter[platform]")
         if url.path == "/v1/builds":
-            assert query["filter[version]"] == "12" and query["filter[app]"] == "6841835588"
+            assert query["filter[version]"] == "3" and query["filter[app]"] == "6841835588"
+            assert query["filter[preReleaseVersion.version]"] == "1.2", "each version has a build 3"
             s.looks[platform] = s.looks.get(platform, 0) + 1
             states = s.builds.get(platform, [])
             if not states:
@@ -34,6 +35,7 @@ class Apple(http.server.BaseHTTPRequestHandler):
             return self.answer({"data": [{"type": "builds", "id": platform, "attributes": {"processingState": state, "buildAudienceType": s.audience}}],
                                 "included": [{"type": "buildBetaDetails", "attributes": {"internalBuildState": s.beta or beta}}]})
         if url.path.endswith("/buildUploads"):
+            assert (query["filter[cfBundleShortVersionString]"], query["filter[cfBundleVersion]"]) == ("1.2", "3")
             return self.answer({"data": [{"attributes": {"state": u}} for u in s.uploads.get(platform, [])]})
         if url.path.endswith("/betaBuildLocalizations"):
             return self.answer({"data": s.texts})
@@ -68,7 +70,7 @@ class Testflight(unittest.TestCase):
     def run_it(self, *platforms, notes="Try the new list.", wait="3"):
         env = {"PATH": os.environ["PATH"], "ASC_API": f"http://127.0.0.1:{self.apple.server_port}", "ASC_KEY_ID": "K", "ASC_ISSUER_ID": "I",
                "ASC_KEY_P8": self.key.read_text(), "NOTES": notes, "ASC_PAUSE": "0", "ASC_WAIT": wait}
-        return subprocess.run([sys.executable, "-I", SCRIPT, "12", *platforms], env=env, capture_output=True, text=True, timeout=60)
+        return subprocess.run([sys.executable, "-I", SCRIPT, "1.2", "3", *platforms], env=env, capture_output=True, text=True, timeout=60)
 
     def test_waits_then_sets_the_text_for_both(self):
         self.apple.builds["IOS"] = [None, "PROCESSING", "VALID"]
@@ -76,8 +78,8 @@ class Testflight(unittest.TestCase):
         done = self.run_it("ios", "mac")
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertIn("iPhone and iPad: waiting for Apple to process it.", done.stdout)
-        self.assertIn("iPhone and iPad: the testers have build 12.", done.stdout)
-        self.assertIn("Mac: the testers have build 12.", done.stdout)
+        self.assertIn("iPhone and iPad: the testers have 1.2 (3).", done.stdout)
+        self.assertIn("Mac: the testers have 1.2 (3).", done.stdout)
         self.assertEqual([w[2]["data"]["attributes"]["whatsNew"] for w in self.apple.writes], ["Try the new list."] * 2)
 
     def test_changes_the_text_that_is_there(self):
@@ -103,14 +105,14 @@ class Testflight(unittest.TestCase):
         self.apple.uploads["MAC_OS"] = [{"state": "FAILED", "errors": [{"code": "1", "description": "The icon is missing."}]}]
         done = self.run_it("ios", "mac")
         self.assertEqual(done.returncode, 1)
-        self.assertIn("iPhone and iPad: the testers have build 12.", done.stdout)
+        self.assertIn("iPhone and iPad: the testers have 1.2 (3).", done.stdout)
         self.assertIn("::error::Mac: Apple refused it: The icon is missing.", done.stdout)
 
     def test_gives_up_on_an_upload_that_never_came(self):
         self.apple.builds["MAC_OS"] = []
         done = self.run_it("mac")
         self.assertEqual(done.returncode, 1)
-        self.assertIn("Apple has no upload with build 12", done.stdout)
+        self.assertIn("Apple has no upload of 1.2 (3)", done.stdout)
 
     def test_leaves_the_encryption_question_to_the_owner(self):
         self.apple.beta = "MISSING_EXPORT_COMPLIANCE"

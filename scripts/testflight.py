@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """After an upload: waits until Apple has processed it, sets "What to Test" and gives it to the team's own testers.
 
-    testflight.py BUILD ios [mac]    needs ASC_KEY_ID, ASC_ISSUER_ID and ASC_KEY_P8. NOTES: what to test
+    testflight.py VERSION BUILD ios [mac]    needs ASC_KEY_ID, ASC_ISSUER_ID and ASC_KEY_P8. NOTES: what to test
 
 Used by .github/workflows/testflight.yml. It never uploads, never adds a person or makes a group, and never sends a build to
 outside testers or to App Review: it stops if a build isn't marked for internal testing only. Running it again does no harm.
@@ -64,13 +64,14 @@ def call(method, path, query=None, body=None):
         time.sleep(PAUSE)
 
 
-def step(number, platform, notes, done):
+def step(version, number, platform, notes, done):
     """Does what can be done now. Returns what it is waiting for, or None when the testers have the build."""
-    query = {"filter[app]": APP, "filter[version]": number, "filter[preReleaseVersion.platform]": platform,
-             "include": "buildBetaDetail"}
+    query = {"filter[app]": APP, "filter[preReleaseVersion.version]": version, "filter[version]": number,
+             "filter[preReleaseVersion.platform]": platform, "include": "buildBetaDetail"}
     found = call("GET", "/v1/builds", query)
     if not found["data"]:
-        uploads = call("GET", f"/v1/apps/{APP}/buildUploads", {"filter[cfBundleVersion]": number, "filter[platform]": platform})["data"]
+        uploads = call("GET", f"/v1/apps/{APP}/buildUploads", {
+            "filter[cfBundleShortVersionString]": version, "filter[cfBundleVersion]": number, "filter[platform]": platform})["data"]
         states = [u["attributes"]["state"] for u in uploads]
         failed = next((s for s in states if s["state"] == "FAILED"), None)
         if failed and all(s["state"] == "FAILED" for s in states):
@@ -112,7 +113,7 @@ def step(number, platform, notes, done):
 
 
 def main():
-    number, wanted, notes = sys.argv[1], sys.argv[2:], os.environ.get("NOTES", "").strip()
+    version, number, wanted, notes = sys.argv[1], sys.argv[2], sys.argv[3:], os.environ.get("NOTES", "").strip()
     if len(notes) > 4000:
         sys.exit(f"What to Test has {len(notes)} characters. Apple takes 4,000.")
     end, waiting, done, problems = time.time() + WAIT, {p: "" for p in wanted}, {p: {} for p in wanted}, []
@@ -120,16 +121,16 @@ def main():
         for name in list(waiting):
             platform, label = PLATFORMS[name]
             try:
-                reason = step(number, platform, notes, done[name])
+                reason = step(version, number, platform, notes, done[name])
             except Problem as problem:
                 problems.append(f"{label}: {problem}")
                 del waiting[name]
                 continue
             if reason is None:
-                print(f"{label}: the testers have build {number}.", flush=True)
+                print(f"{label}: the testers have {version} ({number}).", flush=True)
                 del waiting[name]
             elif reason == MISSING and time.time() > end - WAIT * 2 / 3:
-                problems.append(f"{label}: Apple has no upload with build {number}.")
+                problems.append(f"{label}: Apple has no upload of {version} ({number}).")
                 del waiting[name]
             elif reason != waiting[name]:
                 print(f"{label}: waiting for {reason}.", flush=True)
@@ -145,6 +146,6 @@ def main():
 
 
 if __name__ == "__main__":
-    if len(sys.argv) < 3 or not sys.argv[1].isdigit() or any(p not in PLATFORMS for p in sys.argv[2:]):
+    if len(sys.argv) < 4 or not sys.argv[2].isdigit() or any(p not in PLATFORMS for p in sys.argv[3:]):
         sys.exit(__doc__)
     main()

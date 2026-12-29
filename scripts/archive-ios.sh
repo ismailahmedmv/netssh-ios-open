@@ -1,10 +1,12 @@
 #!/bin/bash
-# Archives the app without a signing key: scripts/archive-ios.sh OUTPUT.xcarchive [BUILD_NUMBER] [ios|mac]
+# Archives the app without a signing key: scripts/archive-ios.sh OUTPUT.xcarchive [BUILD_NUMBER] [ios|mac] [SHOWN]
+#
+# SHOWN is the build number that the app itself shows. On the Mac it is another one than Apple's.
 #
 # The entitlements (iCloud, Sign in with Apple) are normally added while signing. An unsigned app has none, and the later
 # export only signs what it finds. So this adds them with an ad-hoc signature, which needs no certificate.
 set -euo pipefail
-ARCHIVE=${1:?usage: scripts/archive-ios.sh OUTPUT.xcarchive [BUILD_NUMBER] [ios|mac]}
+ARCHIVE=${1:?usage: scripts/archive-ios.sh OUTPUT.xcarchive [BUILD_NUMBER] [ios|mac] [SHOWN]}
 BUILD=${2:-}
 case "${3:-ios}" in
   ios) SDK_NAME=iphoneos; DESTINATION="generic/platform=iOS"; ENTITLEMENTS=Support/NETSSH.entitlements; IN= ;;
@@ -21,7 +23,7 @@ echo "== $(xcodebuild -version | tr '\n' ' ')with the $SDK_NAME $SDK SDK"
 ARGS=(-project NETSSH.xcodeproj -scheme NETSSH -configuration Release -destination "$DESTINATION"
       -archivePath "$ARCHIVE" -clonedSourcePackagesDirPath "$OUT/SourcePackages" -derivedDataPath "$OUT/dd"
       -skipPackagePluginValidation -skipMacroValidation CODE_SIGNING_ALLOWED=NO)
-[ -z "$BUILD" ] || ARGS+=("CURRENT_PROJECT_VERSION=$BUILD")
+[ -z "$BUILD" ] || ARGS+=("CURRENT_PROJECT_VERSION=$BUILD" "NETSSH_BUILD=${4:-$BUILD}")
 xcodebuild archive "${ARGS[@]}" > "$OUT/archive.log" 2>&1 \
   || { grep -E "error:" "$OUT/archive.log" | sort -u | head -40; tail -40 "$OUT/archive.log"; echo "FAILED: archive"; exit 1; }
 

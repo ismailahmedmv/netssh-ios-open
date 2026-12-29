@@ -11,6 +11,21 @@ enum SidebarItem: Hashable {
     case hosts, keychain, forwards, snippets, knownHosts, logs
     case connections, account, settings
     case session(UUID)
+
+    @MainActor @ViewBuilder var page: some View {
+        switch self {
+        case .hosts: HostsView()
+        case .keychain: KeychainView()
+        case .forwards: ForwardsView()
+        case .snippets: SnippetsView()
+        case .knownHosts: KnownHostsView()
+        case .logs: LogsView()
+        case .connections: ConnectionsView()
+        case .account: SyncSettingsView()
+        case .settings: SettingsView()
+        case .session: EmptyView()
+        }
+    }
 }
 
 struct SplitRootView: View {
@@ -18,6 +33,7 @@ struct SplitRootView: View {
     @EnvironmentObject var sessions: Sessions
     @Binding var selection: SidebarItem?
     @State var columns: NavigationSplitViewVisibility = .all
+    @Environment(\.dynamicTypeSize) var largest
 
     var body: some View {
         NavigationSplitView(columnVisibility: $columns) {
@@ -72,31 +88,16 @@ struct SplitRootView: View {
                 ContentUnavailableView("No session", systemImage: "terminal", description: Text("Pick a host to connect."))
             }
         case let item:
-            NavigationStack { page(item) }.id(item)
-        }
-    }
-
-    @ViewBuilder func page(_ item: SidebarItem) -> some View {
-        switch item {
-        case .hosts: HostsView()
-        case .keychain: KeychainView()
-        case .forwards: ForwardsView()
-        case .snippets: SnippetsView()
-        case .knownHosts: KnownHostsView()
-        case .logs: LogsView()
-        case .connections: ConnectionsView()
-        case .account: SyncSettingsView()
-        case .settings: SettingsView()
-        case .session: EmptyView()
+            NavigationStack { item.page }.id(item)
         }
     }
 
     func row(_ item: SidebarItem, _ t: String, _ icon: String, _ c: SwiftUI.Color, _ n: Int) -> some View {
         HStack {
-            Image(systemName: icon).foregroundStyle(.white).frame(width: 26, height: 26).background(c, in: .rect(cornerRadius: 6))
+            Image(systemName: icon).font(.system(size: 15)).foregroundStyle(.white).frame(width: 26, height: 26).background(c, in: .rect(cornerRadius: 6))
             Text(t)
             Spacer()
-            if n > 0 { Text("\(n)").foregroundStyle(.secondary).font(.callout) }
+            if n > 0, !largest.isAccessibilitySize { Text("\(n)").foregroundStyle(.secondary).font(.callout) }   // the largest text needs the whole width for the name
         }
         .tag(item)
     }

@@ -27,6 +27,9 @@ A device never writes or deletes another device's file, except during compaction
 ```
 
 - Key = PBKDF2-HMAC-SHA256(password as UTF-8, salt, iter, 32 bytes).
+- A reader refuses a header unless `v` is 2, `kdf` is `pbkdf2-sha256`, `salt` has at least 16 bytes and `iter` is
+  between 210000 and 5000000. The file lies in cloud storage, so it must not be able to ask for a weaker key.
+  A key derivation that fails is an error, never a key.
 - A device that can open `check` has the right password. It then stores the 32-byte key (not the password)
   in its secure storage. On Apple devices the key can go in iCloud Keychain so other Apple devices skip the prompt.
 - If `vault.json` doesn't exist, the first device creates it ("Create Sync Password").
@@ -71,7 +74,7 @@ Device-only settings never sync: biometric/Face ID lock, PIN, auto-lock, keep-sc
 Platform notes:
 - Android stores a host's group as a name. It maps names to `group` records by name; a new name gets id
   `nameUUIDFromBytes("group:" + name)` (UUID v3, lowercase). iOS uses `UUID(md5("group:"+name))` the same way.
-- Android has no identities yet: it keeps identity records it receives and writes them back unchanged.
+- Android and Windows have no screen for identities. They use the ones they receive, and write back unchanged what they don't show.
 
 ## Merge
 
@@ -89,7 +92,7 @@ Each sync:
      so the other device's copy wins. This covers a reinstall or a new device that already has the same items.
    - An id in the ledger (not deleted) that the app no longer has becomes a tombstone with `updatedAt = now`.
      Items the app has but can't sync (a key without its private key) are not tombstoned.
-   - Ledger records the app can't show (an unknown kind, an identity on Android, a remote/dynamic forward on Android)
+   - Ledger records the app can't show (an unknown kind, or a remote/dynamic forward in the Windows app)
      are kept unchanged, never tombstoned. When such a record wins, the app removes any local copy it had and keeps the record.
 4. For each (kind, id), the **winner** across local and all device files is the record with the highest `updatedAt`.
    Ties: a tombstone beats a live record; then the larger `by` string wins. Every device picks the same winner.

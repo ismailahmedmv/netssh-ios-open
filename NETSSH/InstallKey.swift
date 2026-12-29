@@ -8,42 +8,40 @@ import NIOCore
 enum KeyInstaller {
     struct Failure: LocalizedError { let msg: String; var errorDescription: String? { msg } }
 
-    static func keyAuth(_ user: String, _ key: SSHKey) throws -> SSHAuthenticationMethod {
+    @MainActor private static func login(_ key: SSHKey) throws -> Login {
         guard let pem = Secrets.get(key.secretAccount) else { throw Failure(msg: "The private key is missing.") }
-        let pp = Secrets.get(key.passphraseAccount).map { Data($0.utf8) }
-        switch key.type {
-        case "RSA": return .rsa(username: user, privateKey: try Insecure.RSA.PrivateKey(sshRsa: pem, decryptionKey: pp))
-        default: return .ed25519(username: user, privateKey: try Curve25519.Signing.PrivateKey(sshEd25519: pem, decryptionKey: pp))
-        }
+        return .key(try KeyTools.read(pem, passphrase: Secrets.get(key.passphraseAccount)))
     }
 
-    @MainActor static func install(host: Host, username: String, password: String, key: SSHKey) async throws -> String {
+    @MainActor static func install(host: Host, username: String, password: String, key: SSHKey, signIn: SignIn) async throws -> (verified: Bool, message: String) {
         await RemoteSwitches.refreshIfOld()
         if let off = RemoteSwitches.offMessage(.installKey) { throw Failure(msg: off) }
-        let line = key.publicKey.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "'", with: "").replacingOccurrences(of: "\n", with: " ")
+        let line = key.publicLine.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "'", with: "").replacingOccurrences(of: "\n", with: " ")
         let parts = line.split(separator: " ")
         guard (line.hasPrefix("ssh-") || line.hasPrefix("ecdsa-")), parts.count > 1, parts[1].count >= 60 else {
             throw Failure(msg: "This key has no valid public key. Delete it and import it again.") }
-        let hid = "\(host.hostname):\(host.port)"
-        let validator = TOFUValidator(hostID: hid) { _, _ in false }   // host key must already be trusted
-        let auth: SSHAuthenticationMethod
-        if !password.isEmpty { auth = .passwordBased(username: username, password: password) }
-        else if let k = Vault.shared.key(host.keyID) { auth = try keyAuth(username, k) }
+        let login: Login
+        if !password.isEmpty { login = .password(password) }
+        else if let k = Vault.shared.key(host.keyID) { login = try self.login(k) }
         else { throw Failure(msg: "Enter the server password.") }
+        let jump = try await signIn.reach(host)
+        defer { if let jump { Task { try? await jump.close() } } }
         let c: SSHClient
-        do { c = try await SSHClient.connect(host: host.hostname, port: host.port, authenticationMethod: auth, hostKeyValidator: .custom(validator), reconnect: .never) }
-        catch { throw Failure(msg: "Login failed — check the username and password. (\(error.localizedDescription))") }
+        do { c = try await signIn.open(host, username, login, through: jump) } catch SSHError.keyRefused where host.keyID == key.id {
+            throw Failure(msg: "The server doesn't know this key yet. Enter the server password.")
+        }
         let cmd = "umask 077; mkdir -p ~/.ssh && touch ~/.ssh/authorized_keys && chmod 700 ~/.ssh && chmod 600 ~/.ssh/authorized_keys && " +
-            "if grep -qF '\(line)' ~/.ssh/authorized_keys; then echo NETSSH_EXISTS; else printf '%s\\n' '\(line)' >> ~/.ssh/authorized_keys && echo NETSSH_ADDED; fi"
+            "if grep -qF '\(line)' ~/.ssh/authorized_keys; then echo NETSSH_EXISTS; else " +
+            "if [ -n \"$(tail -c 1 ~/.ssh/authorized_keys)\" ]; then echo >> ~/.ssh/authorized_keys; fi; " +   // a last line without a line end would swallow the new key
+            "printf '%s\\n' '\(line)' >> ~/.ssh/authorized_keys && echo NETSSH_ADDED; fi"
         let out: String
         do { out = String(buffer: try await c.executeCommand(cmd)) } catch { try? await c.close(); throw Failure(msg: "The server did not accept the key: \(error.localizedDescription)") }
         try? await c.close()
         guard out.contains("NETSSH_") else { throw Failure(msg: "The server did not accept the key (is this a standard OpenSSH server?).") }
         var ok = false
-        if let c2 = try? await SSHClient.connect(host: host.hostname, port: host.port, authenticationMethod: try keyAuth(username, key),
-                                                 hostKeyValidator: .custom(validator), reconnect: .never) { ok = true; try? await c2.close() }
-        return (out.contains("NETSSH_EXISTS") ? "The key was already on the server. " : "Key added to ~/.ssh/authorized_keys. ") +
-            (ok ? "Key login verified ✓" : "Could not verify key login — the server may not allow public-key authentication.")
+        if let c2 = try? await signIn.open(host, username, try self.login(key), through: jump) { ok = true; try? await c2.close() }
+        return (ok, (out.contains("NETSSH_EXISTS") ? "The key was already on the server. " : "Key added to ~/.ssh/authorized_keys. ") +
+            (ok ? "Key login verified ✓" : "Could not verify key login — the server may not allow public-key authentication. This host's sign-in was not changed."))
     }
 }
 
@@ -57,7 +55,7 @@ struct InstallKeyView: View {
     @State var useForHost = true
     @State var busy = false
     @State var result: (Bool, String)?
-    @State var trustPrompt: (String, String)?
+    @StateObject var questions = ConnectQuestions()
     @State var generating = false
     /// Called when the key is on the server.
     var added: () -> Void = {}
@@ -87,28 +85,22 @@ struct InstallKeyView: View {
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button(result?.0 == true ? "Done" : "Cancel") { dismiss() } } }
             .onAppear { if keyID == nil { keyID = v.keys.first?.id }; if hostID == nil { hostID = v.hosts.first?.id }; if username.isEmpty { username = host?.username ?? "" } }
             .onChange(of: hostID) { _, _ in username = host?.username ?? "" }
-            .alert("Unknown host", isPresented: Binding(get: { trustPrompt != nil }, set: { if !$0 { trustPrompt = nil } })) {
-                Button("Trust & Save") { if let h = host, let t = trustPrompt { v.knownHosts.append(KnownHost(host: "\(h.hostname):\(h.port)", keyType: t.0, fingerprint: t.1)); trustPrompt = nil; Task { await run() } } }
-                Button("Cancel", role: .cancel) { trustPrompt = nil; busy = false }
-            } message: { Text("\(trustPrompt?.0 ?? "") fingerprint:\n\(trustPrompt?.1 ?? "")") }
             .sheet(isPresented: $generating, onDismiss: { keyID = v.keys.last?.id }) { GenerateKeyView().macSheetSize() }
         }
+        .connectQuestions(questions)
+        .onDisappear { questions.close() }
     }
 
     func run() async {
         guard let h = host, let k = v.key(keyID) else { return }
         busy = true; result = nil
-        let hid = "\(h.hostname):\(h.port)"
-        if !v.knownHosts.contains(where: { $0.host == hid }) {
-            do { trustPrompt = try await HostKeyProbe.fetch(host: h.hostname, port: h.port) } catch { result = (false, "Could not reach \(h.hostname): \(error.localizedDescription)"); busy = false }
-            return
-        }
         let pw = password.isEmpty ? (Secrets.get(h.passwordAccount) ?? "") : password
         do {
-            let m = try await KeyInstaller.install(host: h, username: username, password: pw, key: k)
-            result = (true, m); added()
-            if useForHost, let i = v.hosts.firstIndex(where: { $0.id == h.id }) { v.hosts[i].keyID = k.id; v.hosts[i].username = username }
-        } catch { result = (false, error.localizedDescription) }
+            let (verified, m) = try await KeyInstaller.install(host: h, username: username, password: pw, key: k, signIn: SignIn(store: v, asker: questions.asker { _ in }))
+            result = (verified, m)
+            if verified { added() }
+            if verified, useForHost, let i = v.hosts.firstIndex(where: { $0.id == h.id }) { v.hosts[i].keyID = k.id; v.hosts[i].username = username }
+        } catch { result = (false, SSHError.friendly(error)) }
         busy = false
     }
 }

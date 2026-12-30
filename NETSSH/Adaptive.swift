@@ -49,7 +49,7 @@ struct SplitRootView: View {
                 Section("Connections") {
                     row(.connections, "Quick Connect", "bolt.horizontal.fill", .teal, 0)
                     ForEach(Array(sessions.open.enumerated()), id: \.element.id) { i, s in
-                        SessionSidebarRow(session: s, index: i)
+                        clickable(.session(s.id), SessionSidebarRow(session: s, index: i))
                             .tag(SidebarItem.session(s.id))
                             .contextMenu {
                                 Button("Duplicate Session", systemImage: "plus.square.on.square") { sessions.connect(s.host) }
@@ -62,18 +62,34 @@ struct SplitRootView: View {
                     row(.settings, "Settings", "gearshape.fill", .gray, 0)
                 }
             }
+            .accessibilityIdentifier("sidebar, \(selection.map { "\($0)" } ?? "nothing")")   // not spoken; the screen tests compare it with the page
             .navigationTitle("NET SSH")
             .navigationSplitViewColumnWidth(min: 220, ideal: 260, max: 340)
         } detail: {
             #if targetEnvironment(macCatalyst)
-            // Inside a ZStack, or a click in the sidebar sometimes left the old page on screen for many seconds (seen from Logs to
-            // Hosts, Dec 30, 2026): the split view then swaps its page itself, and loses a change that comes at a bad moment.
-            ZStack { detail }
+            // Drawn again a moment after each change, see below.
+            detail.opacity(checks.isMultiple(of: 2) ? 1 : 0.999)
             #else
             detail
             #endif
         }
         .navigationSplitViewStyle(.balanced)
+        #if targetEnvironment(macCatalyst)
+        .onChange(of: selection) { _, _ in
+            Task { try? await Task.sleep(for: .milliseconds(400)); checks += 1 }
+        }
+        #endif
+    }
+
+    /// On the Mac, a click that came while the app was still busy with the one before (or with starting) marked its row, but the old page
+    /// stayed until the next click (Dec 30, 2026). So a click also sets the page itself, and the page is drawn again a moment later.
+    @State private var checks = 0
+    @ViewBuilder private func clickable(_ item: SidebarItem, _ row: some View) -> some View {
+        #if targetEnvironment(macCatalyst)
+        row.contentShape(Rectangle()).simultaneousGesture(TapGesture().onEnded { if selection != item { selection = item } })
+        #else
+        row
+        #endif
     }
 
     @ViewBuilder var detail: some View {
@@ -99,12 +115,12 @@ struct SplitRootView: View {
     }
 
     func row(_ item: SidebarItem, _ t: String, _ icon: String, _ c: SwiftUI.Color, _ n: Int) -> some View {
-        HStack {
+        clickable(item, HStack {
             Image(systemName: icon).font(.system(size: 15)).foregroundStyle(.white).frame(width: 26, height: 26).background(c, in: .rect(cornerRadius: 6))
             Text(t)
             Spacer()
             if n > 0, !largest.isAccessibilitySize { Text("\(n)").foregroundStyle(.secondary).font(.callout) }   // the largest text needs the whole width for the name
-        }
+        })
         .tag(item)
     }
 }

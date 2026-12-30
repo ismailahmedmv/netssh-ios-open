@@ -163,6 +163,7 @@ final class WalkTests: ScreenTestCase {
             if !isOpen("Hosts", timeout: 0) {
                 points[1].withOffset(CGVector(dx: 400, dy: 300)).moveMouse(); RunLoop.current.run(until: Date() + 1)
                 late.append("two clicks \(i): " + (isOpen("Hosts", timeout: 0) ? "when the mouse moved" : isOpen("Hosts", timeout: 20) ? "up to 20 seconds later" : "never"))
+                late.append("the app says: " + (app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'sidebar, '")).firstMatch.identifier))
                 keep("two clicks \(i)"); app.staticTexts["Snippets"].firstMatch.hit(); _ = isOpen("Snippets")
             }
         }

@@ -68,14 +68,7 @@ if [ "$DEVICE" = mac ]; then
   # Signed for this machine only and without the sandbox, so the tests can put made-up data in place.
   for a in "$P/Debug-maccatalyst/NET SSH.app" "$P/Debug-maccatalyst/NETSSHUITests-Runner.app"; do codesign --force --deep --sign - "$a"; done
   export TEST_RUNNER_NETSSH_THROWAWAY_MAC=yes
-  # The tests read the whole menu bar. On GitHub's Intel Macs the service that draws icons can hang, and with it the recent apps in
-  # the Apple menu, and so every app that is asked for its menus. So: a fresh icon service, and no recent apps in that menu.
-  sudo rm -rf /Library/Caches/com.apple.iconservices.store || true
-  sudo killall iconservicesagent iconservicesd 2> /dev/null || true
-  for k in applications documents servers; do
-    perl -e 'alarm 20; exec @ARGV' osascript -e "tell application \"System Events\" to set recent $k limit of appearance preferences to 0" || echo "== Recent $k are still in the Apple menu"
-  done
-  rm -f ~/Library/Application\ Support/com.apple.sharedfilelist/com.apple.LSSharedFileList.Recent*; killall sharedfilelistd 2> /dev/null || true
+  # Not on GitHub's Intel Macs: their icon service crashes, and then every app hangs when a test reads its menus (Dec 30, 2026).
 else
   xcrun simctl bootstatus "$SIM" -b > /dev/null
   xcrun simctl spawn "$SIM" defaults write com.apple.Preferences AutomaticMinimizationEnabled 0 || true

@@ -16,7 +16,7 @@ on:
         description: Parts to run on the Mac
         default: '["pictures", "checks"]'
       machine:   # both are standard machines, free for public repositories
-        description: xcode-27 is what the app is released with. Intel Macs (macOS and iOS 26) are free sooner, but slower
+        description: xcode-27 is what the app is released with. Intel Macs (iOS 26) are free sooner, but slower and not for the Mac tests
         type: choice
         options: [xcode-27, macos-26-intel]
         default: xcode-27

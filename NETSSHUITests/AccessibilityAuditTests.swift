@@ -24,13 +24,21 @@ final class AccessibilityAuditTests: ScreenTestCase {
         XCTAssertEqual(serious, [])
     }
 
+    /// On a Mac the audit also reports windows, groups, list rows, the Touch Bar and the parts that menus are made of, which are
+    /// the Mac's own. What counts there is a control without a name.
+    private func isNamelessControl(_ e: XCUIElement) -> Bool {
+        let controls: [XCUIElement.ElementType] = [.button, .radioButton, .checkBox, .switch, .toggle, .popUpButton, .textField, .secureTextField, .textView, .slider, .link]
+        return controls.contains(e.elementType) && e.label.isEmpty && e.title.isEmpty && e.frame.height > 6
+    }
+
     private func audit(_ screen: String) throws {
         RunLoop.current.run(until: Date() + 0.5)
         try app.performAccessibilityAudit(for: .all) { issue in
             let e = issue.element
             let line = "\(screen): \(issue.compactDescription) [\(e?.label ?? "") \(e.map { "\($0.elementType.rawValue) \($0.frame.integral)" } ?? "")]"
             self.issues.append(line)
-            if issue.auditType == .sufficientElementDescription, e?.label.contains(".example.com") != true {   // a server address is read as it is
+            if issue.auditType == .sufficientElementDescription, e?.label.contains(".example.com") != true,   // a server address is read as it is
+               !self.isMac || e.map(self.isNamelessControl) == true {
                 self.serious.append(line) }
             return true
         }

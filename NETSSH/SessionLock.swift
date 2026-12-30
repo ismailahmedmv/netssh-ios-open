@@ -23,6 +23,68 @@ final class AppLock: ObservableObject {
     }
 }
 
+/// Starts both locks on a Mac, when another app is in front, NET SSH is hidden, or the Mac or its screen sleeps. A Mac app may
+/// never be told that it is in the background, and its window can be closed, so no view is part of this. Does nothing on iPhone and iPad.
+@MainActor
+final class MacAway: ObservableObject {
+    static let shared = MacAway()
+    /// The user is somewhere else, so nothing may ask for Touch ID or the password now.
+    @Published private(set) var away = false
+    private var clock = AwayClock()
+    private var timer: Task<Void, Never>?
+    /// The sessions that were on screen when the user left. The others stay hidden on return.
+    private var shown: [TerminalSession] = []
+
+    /// Called once as the app starts.
+    func start() {
+        guard Platform.isMac, timer == nil else { return }
+        timer = Task {}
+        // UIKit has no names for these. AppKit is always loaded in a Mac app made with Catalyst.
+        listen(.default, "NSApplicationDidResignActiveNotification", .otherApp, leaves: true)
+        listen(.default, "NSApplicationDidBecomeActiveNotification", .otherApp, leaves: false)
+        #if targetEnvironment(macCatalyst)
+        guard let center = NSClassFromString("NSWorkspace")?.value(forKeyPath: "sharedWorkspace.notificationCenter") as? NotificationCenter else {
+            NSLog("NET SSH: the locks don't notice sleep"); return
+        }
+        for (name, reason, leaves) in [("WillSleep", .sleep, true), ("DidWake", .sleep, false), ("ScreensDidSleep", .screenOff, true), ("ScreensDidWake", .screenOff, false),
+                                       ("SessionDidResignActive", .otherUser, true), ("SessionDidBecomeActive", .otherUser, false)] as [(String, AwayClock.Reason, Bool)] {
+            listen(center, "NSWorkspace\(name)Notification", reason, leaves: leaves)
+        }
+        #endif
+    }
+    private func listen(_ center: NotificationCenter, _ name: String, _ reason: AwayClock.Reason, leaves: Bool) {
+        // No queue: the work is done before macOS goes on, for example to sleep. AppKit posts these on the main thread.
+        center.addObserver(forName: Notification.Name(name), object: nil, queue: nil) { _ in
+            MainActor.assumeIsolated {
+                if leaves { MacAway.shared.clock.leave(reason, now: .now) } else { MacAway.shared.clock.comeBack(reason) }
+                MacAway.shared.check()
+            }
+        }
+    }
+
+    func questionOpens() { clock.questionOpens() }
+    func questionClosed(ok: Bool) { clock.questionClosed(ok: ok, now: .now); check() }
+
+    /// Locks what is due, and looks again when the next lock is.
+    private func check() {
+        let now = ContinuousClock.now, settings = Vault.shared.settings
+        guard let left = clock.leftAt else { return }
+        let app = Duration.seconds(settings.autoLockMinutes * 60), session = Duration.seconds(SessionLockPolicy.graceMinutes * 60)
+        let isAway = clock.isAway(now: now)
+        // Before the locks: a lock that appears asks at once, unless the user is away.
+        if away != isAway { away = isAway }
+        Account.shared.away = isAway
+        if isAway { for s in Sessions.shared.open where s.hiddenSince == nil { shown.append(s); s.noteHidden(since: left) } }
+        if settings.useFaceID || settings.usePIN, !AppLock.shared.locked, clock.isDue(after: app, now: now) { AppLock.shared.locked = true }
+        if clock.isDue(after: session, now: now) { Sessions.shared.open.forEach { if SessionLockPolicy.applies(to: $0.host) { $0.locked = true } } }
+        if clock.isBack { clock.settle(); shown.forEach { $0.checkLock() }; shown = [] }
+        if !isAway { Account.shared.openHeldLink() }
+        timer?.cancel()
+        guard let next = clock.nextCheck(graces: [app, session], now: now) else { return }
+        timer = Task { try? await Task.sleep(until: next, clock: .continuous); if !Task.isCancelled { self.check() } }
+    }
+}
+
 enum SessionLockPolicy {
     /// true when opening this host's sessions should ask first.
     @MainActor static func applies(to host: Host) -> Bool {
@@ -72,14 +134,17 @@ enum SessionLockPolicy {
             policy = .deviceOwnerAuthentication
         }
         guard ctx.canEvaluatePolicy(policy, error: nil) else { return nil }   // no passcode on this device, so there is nothing to ask for
-        return await withCheckedContinuation { c in ctx.evaluatePolicy(policy, localizedReason: reason) { ok, _ in c.resume(returning: ok ? nil : "") } }
+        MacAway.shared.questionOpens()
+        let ok = await withCheckedContinuation { c in ctx.evaluatePolicy(policy, localizedReason: reason) { ok, _ in c.resume(returning: ok) } }
+        MacAway.shared.questionClosed(ok: ok)
+        return ok ? nil : ""
     }
 }
 
 extension TerminalSession {
     /// Call when the session goes out of view (another session picked, terminal hidden, app in background).
-    @MainActor func noteHidden() {
-        if hiddenSince == nil { hiddenSince = .now }
+    @MainActor func noteHidden(since: ContinuousClock.Instant = .now) {
+        if hiddenSince == nil { hiddenSince = since }
     }
 
     /// Call when the session comes into view. Locks it if it has been out of view for too long.
@@ -114,6 +179,7 @@ struct SessionLockView: View {
     @ObservedObject var session: TerminalSession
     @EnvironmentObject var sessions: Sessions
     @ObservedObject var appLock = AppLock.shared
+    @ObservedObject var macAway = MacAway.shared
     @Environment(\.scenePhase) var phase
     @State var error: String?
     @State var asking = false
@@ -144,12 +210,13 @@ struct SessionLockView: View {
         .onAppear { autoAsk() }
         .onChange(of: appLock.locked) { _, _ in autoAsk() }
         .onChange(of: phase) { _, p in if p == .active { autoAsk() } }
+        .onChange(of: macAway.away) { _, away in if !away { autoAsk() } }
     }
 
     /// Asks on its own once as the lock appears, but never on top of the app lock or while in the
     /// background. After a cancel it waits for a tap, so the prompt doesn't loop.
     func autoAsk() {
-        guard !autoAsked, !appLock.locked, phase == .active, !asking else { return }
+        guard !autoAsked, !appLock.locked, !macAway.away, phase == .active, !asking else { return }
         autoAsked = true
         ask(SessionLockPolicy.policy)
     }
@@ -165,9 +232,11 @@ struct SessionLockView: View {
             return
         }
         asking = true
+        MacAway.shared.questionOpens()
         ctx.evaluatePolicy(policy, localizedReason: "Open \(session.host.title)") { ok, err in
             DispatchQueue.main.async {
                 asking = false
+                MacAway.shared.questionClosed(ok: ok)
                 if ok { error = nil; session.unlock() }
                 else if let la = err as? LAError, la.code != .userCancel, la.code != .systemCancel, la.code != .appCancel {
                     error = la.localizedDescription

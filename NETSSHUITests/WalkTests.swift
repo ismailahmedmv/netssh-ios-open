@@ -34,7 +34,9 @@ final class WalkTests: ScreenTestCase {
         eventually("The copy is deleted") { try savedList("hosts").count == 1 }
 
         // A group: add, use, delete. Its host stays.
-        plus().hit(); button("New Group").hit(); alerts.textFields.firstMatch.hit(); alerts.textFields.firstMatch.typeText("Lab"); button("Save").hit()
+        // On a Mac, + makes a new host and the arrow beside it has the rest.
+        if isMac { plus().coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5)).withOffset(CGVector(dx: 18, dy: 0)).tapOrClick() } else { plus().hit() }
+        button("New Group").hit(); alerts.textFields.firstMatch.hit(); alerts.textFields.firstMatch.typeText("Lab"); button("Save").hit()
         eventually("The group is saved") { try savedList("groups").count == 1 }
         menu("Test box", "Edit"); pick("Lab", in: "Group"); button("Save").hit()
         eventually("The host is in the group") { try savedList("hosts")[0]["groupID"] != nil }
@@ -92,7 +94,12 @@ final class WalkTests: ScreenTestCase {
         button("Glass").hit(); button("Dark").hit()
         pick("Dracula", in: "Theme"); pick("vt100", in: "Emulation Type")
         flip("Use Bright Colors for Bold Text")
-        scroll(to: { app.buttons["Increment"].firstMatch }, "Back Buffer").hit()
+        if isMac {   // its arrows have no name, and the row is one text
+            let t = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Back Buffer'")).firstMatch, w = app.windows.firstMatch
+            for _ in 0..<6 where !(t.exists && t.frame.midY > 100 && t.frame.maxY < w.frame.maxY - 20) { swipeUpInForm() }
+            XCTAssertTrue(t.exists, "Back Buffer isn't in Settings")
+            w.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0)).withOffset(CGVector(dx: w.frame.width - 50, dy: t.frame.midY - 5 - w.frame.minY)).tapOrClick()
+        } else { scroll(to: { app.buttons["Increment"].firstMatch }, "Back Buffer").hit() }
         pick("Sound", in: "Bell")
         flip("Pinch to Zoom"); flip("Prevent Sleeping")
         pick("After 5 min", in: "Automatically lock")
@@ -115,6 +122,7 @@ final class WalkTests: ScreenTestCase {
         }
         fill("2468", "2469")
         XCTAssertTrue(asks("PIN not set"), "Two different PINs were accepted"); button("OK").hit()
+        if isMac { return }   // this unsigned app can't use the Mac's Keychain, where the PIN is kept
         flip("Use PIN Code"); fill("2468", "2468"); noSavedPassword()
         eventually("The PIN is on") { try savedSetting("usePIN") as? Bool == true }
         try start()
@@ -124,6 +132,88 @@ final class WalkTests: ScreenTestCase {
         pin.hit(); pin.typeText("2468")
         eventually("The right PIN opens the app") { !app.staticTexts["NET SSH is locked"].exists }
         openGroup("Production"); XCTAssertTrue(has("Web Server"))
+    }
+
+    /// A click in the sidebar shows its page at once. On the Mac the old page sometimes stayed. Notes what brought the new page up.
+    func testMacPages() throws {
+        guard isMac else { throw XCTSkip("Only on a Mac") }
+        try start(.filled())
+        RunLoop.current.run(until: Date() + 45)   // shows in busy.txt what the app does when nobody asks it anything
+        var late: [String] = []
+        let pages = [("Logs", "Session logs"), ("Hosts", "Hosts"), ("Settings", "Settings"), ("Hosts", "Hosts"), ("Snippets", "Snippets"), ("Keychain", "Keychain")]
+        for i in 1...4 {
+            for (page, title) in pages {
+                app.staticTexts.matching(NSPredicate(format: "label == %@", page)).firstMatch.hit()
+                RunLoop.current.run(until: Date() + 1.5)
+                if isOpen(title, timeout: 0) { continue }
+                var how = "after 5 more seconds without a question"
+                RunLoop.current.run(until: Date() + 5)
+                if !isOpen(title, timeout: 0) {
+                    how = "when the mouse moved"; app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.9)).moveMouse(); RunLoop.current.run(until: Date() + 1)
+                    if !isOpen(title, timeout: 0) { how = isOpen(title, timeout: 20) ? "after the mouse moved and up to 20 seconds" : "never" }
+                }
+                late.append("round \(i), \(page): \(how)")
+            }
+        }
+        // Two clicks in a row: the second page is what must be left on screen.
+        for i in 1...4 {
+            // The row in the sidebar: the Hosts page also has a heading "Hosts".
+            func row(_ name: String) -> XCUIElement { app.staticTexts.matching(NSPredicate(format: "label == %@", name)).allElementsBoundByIndex.first { $0.frame.minX < 200 } ?? app.staticTexts[name].firstMatch }
+            let a = row("Logs"), b = row("Hosts")
+            let f = [a.frame, b.frame], w = app.windows.firstMatch, o = w.frame.origin
+            let points = f.map { w.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0)).withOffset(CGVector(dx: $0.midX - o.x, dy: $0.midY - o.y)) }
+            for p in points { p.tapOrClick() }
+            RunLoop.current.run(until: Date() + 5)
+            if !isOpen("Hosts", timeout: 0) {
+                points[1].withOffset(CGVector(dx: 400, dy: 300)).moveMouse(); RunLoop.current.run(until: Date() + 1)
+                late.append("two clicks \(i): " + (isOpen("Hosts", timeout: 0) ? "when the mouse moved" : isOpen("Hosts", timeout: 20) ? "up to 20 seconds later" : "never"))
+                late.append("the app says: " + (app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'sidebar, '")).firstMatch.identifier))
+                keep("two clicks \(i)"); app.staticTexts["Snippets"].firstMatch.hit(); _ = isOpen("Snippets")
+            }
+        }
+        keep(text: late.joined(separator: "\n") + "\n", "late pages")
+        XCTAssertEqual(late, [])
+    }
+
+    /// Both locks start when the user goes to another app, hides NET SSH or closes its window. Only on a Mac, where the app may never
+    /// be told that it is in the background. Not here: sleep, and an unlock with Touch ID or the password.
+    func testMacLocks() throws {
+        guard isMac else { throw XCTSkip("Only on a Mac") }
+        let finder = XCUIApplication(bundleIdentifier: "com.apple.finder")
+        func back() {
+            app.activate(); XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10))
+            if !app.windows.firstMatch.waitForExistence(timeout: 3) { XCUIApplication(bundleIdentifier: "com.apple.dock").icons["NET SSH"].click() }
+        }
+        /// Goes away for so many seconds and comes back. The picture shows what others can read meanwhile.
+        func away(_ keys: String? = nil, seconds: TimeInterval = 3, picture: String? = nil, locks: String? = nil) {
+            if let keys { app.typeKey(keys, modifierFlags: .command) }
+            if keys == "w" { XCTAssertTrue(app.windows.firstMatch.waitForNonExistence(timeout: 5), "The window didn't close") }
+            finder.activate(); RunLoop.current.run(until: Date() + seconds)
+            if let picture { keep(picture) }
+            if let locks { XCTAssertTrue(has(locks, timeout: 2), "Doesn't lock while another app is in front") }
+            back()
+        }
+        // No PIN: this unsigned app can't use the Mac's Keychain. The lock asks for the Mac's password, and the next start takes that away.
+        func startWithLock(minutes: Int) throws {
+            var v = TestVault.filled(); v.settings["autoLockMinutes"] = minutes
+            try start(v); open("Settings"); flip("Use Touch ID"); XCTAssertFalse(has("NET SSH is locked", timeout: 1))
+        }
+        for (keys, what) in [(nil, "another app in front"), ("h", "hiding the app"), ("w", "closing the window")] as [(String?, String)] {
+            try startWithLock(minutes: 0); away(keys); XCTAssertTrue(has("NET SSH is locked"), "Not locked after \(what)"); keep("Mac locked - \(what)")
+        }
+        try startWithLock(minutes: 1)
+        away(seconds: 5); XCTAssertFalse(has("NET SSH is locked", timeout: 2), "Locked too early")
+        away(seconds: 62); XCTAssertTrue(has("NET SSH is locked"), "Not locked after a minute")
+
+        // A session: this address answers with "refused", and the session stays open.
+        var v = TestVault(); v.settings["sessionLock"] = true; v.settings["sessionLockMinutes"] = 0
+        v.hosts = [TestVault.host("Nobody home", "127.0.0.1", port: 9)]
+        for keys in [nil, "h"] as [String?] {
+            try start(v); open("Hosts"); row("Nobody home").hit()
+            XCTAssertTrue(has("Try Again", timeout: 20)); XCTAssertFalse(has("Session locked", timeout: 1))
+            away(keys, picture: keys == nil ? "Mac session behind another app" : nil, locks: keys == nil ? "Session locked" : nil); XCTAssertTrue(has("Session locked"), "The session isn't locked")
+        }
+        keep("Mac session locked")
     }
 
     /// Everything the app saved in 1.0 is still there after the update.

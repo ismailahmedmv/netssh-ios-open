@@ -68,6 +68,7 @@ if [ "$DEVICE" = mac ]; then
   # Signed for this machine only and without the sandbox, so the tests can put made-up data in place.
   for a in "$P/Debug-maccatalyst/NET SSH.app" "$P/Debug-maccatalyst/NETSSHUITests-Runner.app"; do codesign --force --deep --sign - "$a"; done
   export TEST_RUNNER_NETSSH_THROWAWAY_MAC=yes
+  # Not on GitHub's Intel Macs: their icon service crashes, and then every app hangs when a test reads its menus (Dec 30, 2026).
 else
   xcrun simctl bootstatus "$SIM" -b > /dev/null
   xcrun simctl spawn "$SIM" defaults write com.apple.Preferences AutomaticMinimizationEnabled 0 || true
@@ -89,9 +90,14 @@ if [ "${GITHUB_ACTIONS:-}" = true ]; then
   (while sleep 30; do
     pid=$(pgrep -x "NET SSH" | tail -1) || continue
     echo "$(date -u +%T) load $(sysctl -n vm.loadavg) app $(ps -o %cpu=,rss= -p "$pid")" >> "$OUT/busy.txt"
+    [ "$DEVICE" != mac ] || sample "$pid" 2 -mayDie -file "$OUT/sample $(date -u +%H.%M.%S).txt" > /dev/null 2>&1 || true
   done) & BUSY=$!
 fi
 xcodebuild test-without-building -xctestrun "$RUN" -destination "$DEST" "${T[@]}" -resultBundlePath "$RESULT" > "$OUT/xcodebuild.log" 2>&1 || fail=1
+if [ $fail = 1 ] && ! grep -q "^Test Case" "$OUT/xcodebuild.log" && grep -q "failed to initialize for UI testing" "$OUT/xcodebuild.log"; then
+  echo "No test ran, because the machine was too slow to begin. Started once more."; rm -rf "$RESULT"; fail=0
+  xcodebuild test-without-building -xctestrun "$RUN" -destination "$DEST" "${T[@]}" -resultBundlePath "$RESULT" > "$OUT/xcodebuild.log" 2>&1 || fail=1
+fi
 # GitHub's Macs stall for minutes at times. Tests that failed only because Xcode got no answer in time run once more, and it is
 # written down. A test that failed for any other reason stays failed.
 if [ $fail = 1 ] && [ "${GITHUB_ACTIONS:-}" = true ]; then

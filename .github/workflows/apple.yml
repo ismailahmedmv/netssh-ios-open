@@ -22,13 +22,13 @@ env:
 
 jobs:
   helper:
-    name: TestFlight helper, against a pretend Apple
+    name: TestFlight and App Store helpers, against a pretend Apple
     if: ${{ !github.event.repository.private }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
-      - run: python3 scripts/testflight_test.py
+      - run: python3 scripts/testflight_test.py && python3 scripts/app_store_test.py
 
   simulator:
     name: iPhone and iPad tests

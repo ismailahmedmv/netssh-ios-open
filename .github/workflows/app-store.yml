@@ -1,0 +1,266 @@
+name: App Store, LIVE for everyone
+run-name: App Store ${{ inputs.action == 'send' && 'live' || inputs.action == 'upload' && 'upload, not sent' || 'try-out, nothing sent' }}, ${{ inputs.platforms }}, ${{ inputs.version }} (${{ inputs.build }}) ${{ inputs.mark }}
+
+# Sends the version that the testers have to App Review. It goes live for everyone when Apple approves it.
+#
+# - Started by hand or by the release script, only from the main branch. Pull requests and forks can't start it.
+# - The environment "live" makes the run wait until its reviewer, the owner, approves it on GitHub. It must allow only the main branch.
+#   Nothing is uploaded or sent before that: the job "tap" checks that the owner approved this run, and the later ones need that job.
+# - The testers' build can't go to the App Store, because it's marked for internal testing only. So this builds the same commit again,
+#   without that mark. The testers' build 1 becomes 1.1 in the store. The Mac app has its own, rising number (see testflight.yml): 16
+#   becomes 16.1. The app itself shows the testers' number.
+# - The Apple key is the one in the environment "testflight". No new key. The jobs that have it run only scripts/sign-apple.sh and
+#   scripts/app-store.py. The job that builds the app and its packages has no key.
+# - The iPhone and iPad app comes first. The Mac app starts once that is uploaded, also if it failed.
+# - "try" asks Apple whether something is in the way, builds and signs, and needs no approval. "upload" stops after the upload: for a
+#   version that the owner finishes in App Store Connect, such as the first one, or one that Apple refused.
+on:
+  workflow_dispatch:
+    inputs:
+      build:
+        description: The build number that the testers have
+        type: string
+        required: true
+      version:
+        description: Its version, for example 1.2
+        type: string
+        required: true
+      notes:
+        description: What's new, for everyone
+        type: string
+        required: true
+      platforms:
+        description: Which stores
+        type: choice
+        options: [ios mac, ios, mac]
+        default: ios mac
+      action:
+        description: try = build and sign only. upload = also upload. send = also send it to App Review
+        type: choice
+        options: [try, upload, send]
+        default: try
+      mark:
+        description: For the release script, to find this run again
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: app-store
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: Did our own workflow give this build to the testers?
+    if: ${{ !github.event.repository.private && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      commit: ${{ steps.find.outputs.commit }}
+      mac: ${{ steps.find.outputs.mac }}
+    steps:
+      - id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD: ${{ inputs.build }}
+          VERSION: ${{ inputs.version }}
+          NOTES: ${{ inputs.notes }}
+          ACTION: ${{ inputs.action }}
+          PLATFORMS: ${{ inputs.platforms }}
+        run: |
+          [[ "$BUILD" =~ ^[1-9][0-9]{0,3}$ && "$VERSION" =~ ^[0-9]+(\.[0-9]+){1,2}$ ]] || { echo "::error::The build is a number and the version looks like 1.2"; exit 1; }
+          found=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/testflight.yml/runs?status=success&branch=main&per_page=100" --jq "[.workflow_runs[]
+            | select(.display_title == \"TestFlight upload $VERSION ($BUILD)\" or .display_title == \"TestFlight upload $VERSION ($BUILD), $PLATFORMS only\")
+            | \"\(.head_sha) \(.run_number + 10)\"][0] // \"\"")
+          [ -n "$found" ] || { echo "::error::No finished upload to the testers is $VERSION ($BUILD)."; exit 1; }
+          read -r commit mac <<< "$found"
+          gh api -H "Accept: application/vnd.github.raw" "repos/$GITHUB_REPOSITORY/contents/project.yml?ref=$commit" | grep -qF "MARKETING_VERSION: \"$VERSION\"" \
+            || { echo "::error::Build $BUILD isn't version $VERSION."; exit 1; }
+          { echo "commit=$commit"; echo "mac=$mac"; } >> "$GITHUB_OUTPUT"
+          { echo "## $VERSION, build $BUILD, $([ "$ACTION" = send ] && echo "for everyone on the App Store" || echo "not sent to App Review ($ACTION)")"; echo "Code: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commit/$commit"
+            echo; echo "What's new:"; echo; printf '%s\n' "$NOTES" | sed 's/^/> /'; } >> "$GITHUB_STEP_SUMMARY"
+
+  look:
+    name: Is anything in the way at Apple?
+    needs: check
+    if: ${{ inputs.action != 'upload' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: testflight
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+      - name: Look, and change nothing
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          VERSION: ${{ inputs.version }}
+          NOTES: ${{ inputs.notes }}
+          PLATFORMS: ${{ inputs.platforms }}
+        run: |
+          set -o pipefail
+          for platform in $PLATFORMS; do
+            python3 -I scripts/app-store.py look "$VERSION" "$platform" | tee -a "$GITHUB_STEP_SUMMARY"
+          done
+
+  tap:
+    name: The owner's yes
+    needs: [check, look]
+    if: ${{ !cancelled() && needs.check.result == 'success' && (needs.look.result == 'success' || inputs.action == 'upload') && inputs.action != 'try' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: live
+    permissions:
+      actions: read
+    steps:
+      # An environment without a reviewer lets a run through. So this looks whether the owner really said yes to this run.
+      - name: Did the owner approve this run?
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          yes=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/approvals" --jq "[.[]
+            | select(.state == \"approved\" and .user.login == \"$GITHUB_REPOSITORY_OWNER\" and any(.environments[]; .name == \"live\"))] | length")
+          [ "$yes" -gt 0 ] || { echo "::error::The owner hasn't approved this run. Set the owner as the reviewer of the environment live."; exit 1; }
+
+  archive-phone:
+    name: Build without the key (${{ matrix.platform }})
+    needs: [check, look, tap]
+    if: ${{ !cancelled() && (needs.tap.result == 'success' || needs.look.result == 'success' && inputs.action == 'try') && inputs.platforms != 'mac' }}
+    runs-on: xcode-27
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    strategy:
+      matrix:
+        platform: [ios]
+    steps: &archive
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ needs.check.outputs.commit }}
+      - name: Archive
+        env:
+          BUILD: ${{ inputs.build }}
+          NUMBER: ${{ matrix.platform == 'mac' && needs.check.outputs.mac || inputs.build }}.1
+        run: |
+          scripts/archive-ios.sh "$PWD/NETSSH.xcarchive" "$NUMBER" ${{ matrix.platform }} "$BUILD"
+          tar -czf NETSSH.xcarchive.tgz NETSSH.xcarchive
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unsigned-archive-${{ matrix.platform }}
+          path: NETSSH.xcarchive.tgz
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
+
+  upload-phone:
+    name: Sign${{ inputs.action == 'try' && ', no upload' || ' and upload' }} (${{ matrix.platform }})
+    needs: [tap, archive-phone]
+    if: ${{ !cancelled() && needs.archive-phone.result == 'success' }}
+    runs-on: xcode-27
+    timeout-minutes: 45
+    environment: testflight
+    permissions:
+      contents: read
+    strategy:
+      matrix:
+        platform: [ios]
+    steps: &upload
+      # What the build job made isn't trusted with the key. It gets its own folder, and the script is fetched after it is unpacked.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: unsigned-archive-${{ matrix.platform }}
+          path: app
+      - run: tar -xzf NETSSH.xcarchive.tgz NETSSH.xcarchive
+        working-directory: app
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+          path: repo
+      - name: Sign, check and upload
+        working-directory: app
+        env:
+          ACTION: ${{ needs.tap.result == 'success' && 'upload' || 'try' }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: '"$GITHUB_WORKSPACE/repo/scripts/sign-apple.sh" ${{ matrix.platform }} store "$ACTION"'
+
+  submit-phone:   # running it again uploads nothing
+    name: Wait for Apple, then send it to App Review (${{ matrix.platform }})
+    needs: [check, tap, upload-phone]
+    if: ${{ !cancelled() && inputs.action == 'send' && needs.tap.result == 'success' && needs.upload-phone.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    environment: testflight
+    permissions:
+      contents: read
+    strategy:
+      matrix:
+        platform: [ios]
+    steps: &submit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+      - name: Wait, set what's new, and send it
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          NUMBER: ${{ matrix.platform == 'mac' && needs.check.outputs.mac || inputs.build }}.1
+          VERSION: ${{ inputs.version }}
+          NOTES: ${{ inputs.notes }}
+        run: |
+          set -o pipefail
+          python3 -I scripts/app-store.py submit "$VERSION" ${{ matrix.platform }} "$NUMBER" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  archive-mac:
+    name: Build without the key (${{ matrix.platform }})
+    needs: [check, look, tap, upload-phone]
+    if: ${{ !cancelled() && (needs.tap.result == 'success' || needs.look.result == 'success' && inputs.action == 'try') && inputs.platforms != 'ios' }}
+    runs-on: xcode-27
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    strategy:
+      matrix:
+        platform: [mac]
+    steps: *archive
+
+  upload-mac:
+    name: Sign${{ inputs.action == 'try' && ', no upload' || ' and upload' }} (${{ matrix.platform }})
+    needs: [tap, archive-mac]
+    if: ${{ !cancelled() && needs.archive-mac.result == 'success' }}
+    runs-on: xcode-27
+    timeout-minutes: 45
+    environment: testflight
+    permissions:
+      contents: read
+    strategy:
+      matrix:
+        platform: [mac]
+    steps: *upload
+
+  submit-mac:
+    name: Wait for Apple, then send it to App Review (${{ matrix.platform }})
+    needs: [check, tap, upload-mac]
+    if: ${{ !cancelled() && inputs.action == 'send' && needs.tap.result == 'success' && needs.upload-mac.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    environment: testflight
+    permissions:
+      contents: read
+    strategy:
+      matrix:
+        platform: [mac]
+    steps: *submit

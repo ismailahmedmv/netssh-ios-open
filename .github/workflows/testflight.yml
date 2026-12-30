@@ -6,10 +6,10 @@ run-name: ${{ inputs.upload && format('TestFlight upload {0} ({1})', inputs.vers
 #
 # - Started by hand only, from the main branch. Pull requests and forks can't start it.
 # - The Apple key is in the environment "testflight", which must allow only the main branch. No person approves a run, so
-#   whatever is merged into main can reach the key: read every change to .github/ and to scripts/testflight.py with that in mind.
-# - The app and its packages are built in a job that has no key. The next job has the key and runs no code from this repository
-#   or its packages: it only signs and uploads the finished archive. The one after that has the key and runs only
-#   scripts/testflight.py, which waits for Apple and gives the build to the team's own testers.
+#   whatever is merged into main can reach the key: read every change to .github/ and scripts/ with that in mind.
+# - The app and its packages are built in a job that has no key. The next job has the key and runs only scripts/sign-apple.sh, which
+#   signs and uploads the finished archive. The one after that has the key and runs only scripts/testflight.py, which waits for
+#   Apple and gives the build to the team's own testers.
 # - The iPhone and iPad app comes first. The Mac app starts once that is uploaded, also if it failed, because free Macs are scarce.
 # - It uploads only what has passed the tests and scans, and nothing that an earlier run gave to the testers already.
 # - The release script starts it with the commit, the version, the build number, the notes and Upload. Started by hand, it is a
@@ -133,74 +133,29 @@ jobs:
       matrix:
         platform: [ios]
     environment: testflight
-    permissions: {}
+    permissions:
+      contents: read
     steps: &upload
+      # What the build job made isn't trusted with the key. It gets its own folder, and the script is fetched after it is unpacked.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: unsigned-archive-${{ matrix.platform }}
-      - name: Prepare the export
-        run: |
-          tar -xzf NETSSH.xcarchive.tgz
-          # Stop if this Xcode no longer knows the setting that keeps a build internal.
-          xcodebuild -help > help.txt 2>&1 || true; grep -q testFlightInternalTestingOnly help.txt || { echo "::error::testFlightInternalTestingOnly is not supported"; exit 1; }
-          cat > options.plist <<'PLIST'
-          <?xml version="1.0" encoding="UTF-8"?>
-          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-          <plist version="1.0"><dict>
-            <key>method</key><string>app-store-connect</string>
-            <key>destination</key><string>export</string>
-            <key>testFlightInternalTestingOnly</key><true/>
-            <key>teamID</key><string>28N8SZTF84</string>
-            <key>signingStyle</key><string>automatic</string>
-            <key>iCloudContainerEnvironment</key><string>Production</string>
-            <key>manageAppVersionAndBuildNumber</key><false/>
-            <key>uploadSymbols</key><true/>
-          </dict></plist>
-          PLIST
-          plutil -lint options.plist
+          path: app
+      - run: tar -xzf NETSSH.xcarchive.tgz NETSSH.xcarchive
+        working-directory: app
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+          path: repo
       - name: Sign, check and upload
+        working-directory: app
         env:
-          PLATFORM: ${{ matrix.platform }}
-          UPLOAD: ${{ inputs.upload }}
+          ACTION: ${{ inputs.upload && 'upload' || 'try' }}
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
           ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
-        run: |
-          set -euo pipefail
-          [ -n "$ASC_KEY_ID" ] && [ -n "$ASC_ISSUER_ID" ] && [ -n "$ASC_KEY_P8" ] || { echo "::error::The key is not set up in the testflight environment"; exit 1; }
-          KEY="$RUNNER_TEMP/asc-key.p8"; trap 'rm -f "$KEY"' EXIT
-          (umask 077; printf '%s\n' "$ASC_KEY_P8" > "$KEY"); unset ASC_KEY_P8
-          export_app() {  # $1: options, $2: folder
-            xcodebuild -exportArchive -archivePath NETSSH.xcarchive -exportOptionsPlist "$1" -exportPath "$2" \
-              -allowProvisioningUpdates -authenticationKeyPath "$KEY" -authenticationKeyID "$ASC_KEY_ID" \
-              -authenticationKeyIssuerID "$ASC_ISSUER_ID" > export.log 2>&1
-          }
-          why() { grep -E "^error:|error: |\*\* " export.log | head -20; exit 1; }
-          export_app options.plist signed || why
-          NEEDED="com.apple.developer.icloud-services com.apple.developer.applesignin"
-          if [ "$PLATFORM" = mac ]; then
-            pkgutil --check-signature signed/*.pkg > /dev/null || { echo "::error::The Mac installer isn't signed. Nothing was uploaded."; exit 1; }
-            pkgutil --expand-full signed/*.pkg check
-            NEEDED="$NEEDED com.apple.security.app-sandbox com.apple.security.network.client"
-          else
-            mkdir check; unzip -q signed/*.ipa -d check
-          fi
-          APP=$(find check -type d -name "NET SSH.app" -prune | head -1)
-          codesign --verify --strict "$APP"
-          codesign -d --entitlements - --xml "$APP" 2>/dev/null > entitlements.plist
-          for e in $NEEDED; do
-            grep -q "$e" entitlements.plist || { echo "::error::The signed app lacks $e. Nothing was uploaded."; exit 1; }
-          done
-          if [ "$UPLOAD" != true ]; then
-            echo "Signed the $PLATFORM app. Nothing was uploaded, as asked." | tee -a "$GITHUB_STEP_SUMMARY"; exit 0
-          fi
-          plutil -replace destination -string upload options.plist
-          if ! export_app options.plist uploaded; then
-            # On a second try Apple may have it already, although the first one ended with an error. The last job checks if that is so.
-            [ "$GITHUB_RUN_ATTEMPT" -gt 1 ] && grep -qiE "already been used|duplicate bundle version|redundant binary" export.log || why
-            echo "Apple already has this build of the $PLATFORM app from the first try." | tee -a "$GITHUB_STEP_SUMMARY"; exit 0
-          fi
-          echo "Uploaded the $PLATFORM app for internal TestFlight testing." | tee -a "$GITHUB_STEP_SUMMARY"
+        run: '"$GITHUB_WORKSPACE/repo/scripts/sign-apple.sh" ${{ matrix.platform }} internal "$ACTION"'
 
   testers-phone:   # running it again uploads nothing
     name: Wait for Apple, then give it to the testers (${{ matrix.platform }})
@@ -253,7 +208,8 @@ jobs:
       matrix:
         platform: [mac]
     environment: testflight
-    permissions: {}
+    permissions:
+      contents: read
     steps: *upload
 
   testers-mac:

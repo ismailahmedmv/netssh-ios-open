@@ -15,12 +15,17 @@ on:
       mac:
         description: Parts to run on the Mac
         default: '["pictures", "checks"]'
+      machine:   # both are standard machines, free for public repositories
+        description: xcode-27 is what the app is released with. Intel Macs (macOS and iOS 26) are free sooner, but slower
+        type: choice
+        options: [xcode-27, macos-26-intel]
+        default: xcode-27
 
 permissions:
   contents: read
 
 concurrency:
-  group: apple-screens-${{ github.sha }}-${{ inputs.iphone }}-${{ inputs.ipad }}-${{ inputs.mac }}
+  group: apple-screens-${{ github.sha }}-${{ inputs.iphone }}-${{ inputs.ipad }}-${{ inputs.mac }}-${{ inputs.machine }}
   cancel-in-progress: true
 
 # iPhone first, then iPad, then the Mac: free Macs are scarce.
@@ -28,8 +33,8 @@ jobs:
   build-iphone:
     name: build iphone   # for iPad too
     if: ${{ !github.event.repository.private && (inputs.iphone != '[]' || inputs.ipad != '[]') }}
-    runs-on: xcode-27
-    timeout-minutes: 60
+    runs-on: ${{ inputs.machine }}
+    timeout-minutes: 120
     env:
       DEVICE: iphone
     steps: &build
@@ -54,8 +59,8 @@ jobs:
     name: ${{ matrix.device }} ${{ matrix.part }}
     needs: build-iphone
     if: ${{ inputs.iphone != '[]' }}
-    runs-on: xcode-27
-    timeout-minutes: 90
+    runs-on: ${{ inputs.machine }}
+    timeout-minutes: 150
     strategy:
       fail-fast: false
       max-parallel: 5
@@ -89,8 +94,8 @@ jobs:
     name: ipad ${{ matrix.part }}
     needs: [build-iphone, iphone]
     if: ${{ !cancelled() && needs.build-iphone.result == 'success' && inputs.ipad != '[]' }}
-    runs-on: xcode-27
-    timeout-minutes: 90
+    runs-on: ${{ inputs.machine }}
+    timeout-minutes: 150
     strategy:
       fail-fast: false
       matrix:
@@ -102,8 +107,8 @@ jobs:
     name: build mac
     needs: ipad
     if: ${{ !cancelled() && !github.event.repository.private && inputs.mac != '[]' }}
-    runs-on: xcode-27
-    timeout-minutes: 60
+    runs-on: ${{ inputs.machine }}
+    timeout-minutes: 120
     env:
       DEVICE: mac
     steps: *build
@@ -112,8 +117,8 @@ jobs:
     name: mac ${{ matrix.part }}
     needs: build-mac
     if: ${{ !cancelled() && needs.build-mac.result == 'success' }}
-    runs-on: xcode-27
-    timeout-minutes: 90
+    runs-on: ${{ inputs.machine }}
+    timeout-minutes: 150
     strategy:
       fail-fast: false
       matrix:

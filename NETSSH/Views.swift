@@ -1175,7 +1175,7 @@ struct TerminalScreen: View {
         .onAppear {
             session.checkLock()
             session.applyAppearance()
-            if !session.locked { session.terminalView.becomeFirstResponder() }
+            if !session.locked, session.connected { session.terminalView.becomeFirstResponder() }   // before that there is nothing to type, and the keyboard would cover a question
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { session.applyAppearance() }
         }
         .onDisappear { session.noteHidden() }
@@ -1185,7 +1185,7 @@ struct TerminalScreen: View {
         }
         .onChange(of: session.locked) { _, l in
             // A locked session takes no typing, from the screen or a hardware keyboard.
-            guard l else { session.terminalView.becomeFirstResponder(); return }
+            guard l else { if session.connected { session.terminalView.becomeFirstResponder() }; return }
             session.terminalView.resignFirstResponder()
             // Its sheets would stay on top of the lock and usable.
             showSnippets = false; showSFTP = false; showAITools = false; installKey = false; editing = nil

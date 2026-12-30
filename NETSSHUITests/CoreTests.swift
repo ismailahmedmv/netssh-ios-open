@@ -26,7 +26,14 @@ final class CoreTests: ScreenTestCase {
         open("Hosts"); row("Test server").tap()
         if trust {
             XCTAssertTrue(asksToTrust(20), "The app didn't ask about the new server"); XCTAssertTrue(has("SHA256:", timeout: 1), "The question doesn't show the fingerprint"); keep("First connection")
-            button("Trust").tap()
+            let b = app.buttons["Trust"].firstMatch, end = Date() + 10
+            while !b.isHittable, Date() < end { RunLoop.current.run(until: Date() + 0.3) }
+            if !b.isHittable {   // says whether a finger can press it anyway
+                b.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap(); RunLoop.current.run(until: Date() + 3)
+                keep(text: "A touch on Trust: \(b.exists ? "nothing happened" : "worked")\n", "Trust not reachable"); keep("Trust touched")
+                XCTFail("Trust can't be reached"); return
+            }
+            b.tap()
         }
         XCTAssertTrue(app.buttons["Close session"].waitForExistence(timeout: 10))
     }

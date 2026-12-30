@@ -296,6 +296,11 @@ class ScreenTestCase: XCTestCase {
         open("Hosts", file: file, line: line)
         // With large text the list may still be scrolled down.
         if split, !isMac { for _ in 0..<6 where !(app.staticTexts[name].firstMatch.exists && app.staticTexts[name].firstMatch.isHittable) { app.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.35)).press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.8))) } }
+        // On the Mac the page sometimes stays on the previous one until the mouse moves (seen after closing a sheet, Dec 30, 2026).
+        if isMac, !app.buttons.matching(NSPredicate(format: "label CONTAINS %@", name)).firstMatch.waitForExistence(timeout: 5) {
+            keep("late page: \(name)")
+            app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.6)).scroll(byDeltaX: 0, deltaY: -1)
+        }
         row(name, file: file, line: line).hit()
         XCTAssertTrue(isOpen(name), "The group \(name) didn't open", file: file, line: line)
     }

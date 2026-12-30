@@ -1164,7 +1164,7 @@ struct TerminalScreen: View {
         }
         .background(bg.ignoresSafeArea())
         .modifier(TerminalScheme(embedded: embedded))
-        .sheet(isPresented: $showSnippets) { SnippetPicker(session: session).presentationDetents([.medium, .large]) }
+        .sheet(isPresented: $showSnippets) { SnippetPicker(session: session).appData().presentationDetents([.medium, .large]) }
         .sheet(isPresented: $showSFTP) { if let c = session.client { SFTPView(client: c, server: session.host.title) } }
         .sheet(isPresented: $showAITools) { AIToolsView(host: session.host).macSheetSize() }
         .sheet(isPresented: $installKey, onDismiss: {

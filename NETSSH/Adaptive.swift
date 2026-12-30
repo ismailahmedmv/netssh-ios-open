@@ -235,9 +235,12 @@ extension View {
     /// shorter than the window makes the Form scroll inside the sheet. iPhone and iPad are unchanged.
     @MainActor @ViewBuilder func macSheetSize(width: CGFloat = 560, height: CGFloat = 640) -> some View {
         #if targetEnvironment(macCatalyst)
-        self.frame(width: width, height: min(height, max(320, Platform.windowHeight - 100)))
+        appData().frame(width: width, height: min(height, max(320, Platform.windowHeight - 100)))
         #else
-        self
+        appData()
         #endif
     }
+    /// The app's data for a sheet. A sheet normally takes it over from the page below, but on the Mac "Add SSH Key to Server"
+    /// in a group's page came up without it, which closed the app (Dec 30, 2026).
+    @MainActor func appData() -> some View { environmentObject(Vault.shared).environmentObject(Sessions.shared) }
 }

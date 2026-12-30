@@ -92,7 +92,10 @@ final class WalkTests: ScreenTestCase {
         button("Glass").hit(); button("Dark").hit()
         pick("Dracula", in: "Theme"); pick("vt100", in: "Emulation Type")
         flip("Use Bright Colors for Bold Text")
-        scroll(to: { app.buttons["Increment"].firstMatch }, "Back Buffer").hit()
+        if isMac {   // its arrows have no name, and the row is one text
+            let t = scroll(to: { app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Back Buffer'")).firstMatch }, "Back Buffer"), w = app.windows.firstMatch
+            w.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0)).withOffset(CGVector(dx: w.frame.width - 50, dy: t.frame.midY - 5 - w.frame.minY)).tapOrClick()
+        } else { scroll(to: { app.buttons["Increment"].firstMatch }, "Back Buffer").hit() }
         pick("Sound", in: "Bell")
         flip("Pinch to Zoom"); flip("Prevent Sleeping")
         pick("After 5 min", in: "Automatically lock")
@@ -115,6 +118,7 @@ final class WalkTests: ScreenTestCase {
         }
         fill("2468", "2469")
         XCTAssertTrue(asks("PIN not set"), "Two different PINs were accepted"); button("OK").hit()
+        if isMac { return }   // this unsigned app can't use the Mac's Keychain, where the PIN is kept
         flip("Use PIN Code"); fill("2468", "2468"); noSavedPassword()
         eventually("The PIN is on") { try savedSetting("usePIN") as? Bool == true }
         try start()
@@ -124,6 +128,19 @@ final class WalkTests: ScreenTestCase {
         pin.hit(); pin.typeText("2468")
         eventually("The right PIN opens the app") { !app.staticTexts["NET SSH is locked"].exists }
         openGroup("Production"); XCTAssertTrue(has("Web Server"))
+    }
+
+    /// A click in the sidebar shows its page at once. On the Mac the old page sometimes stayed.
+    func testMacPages() throws {
+        guard isMac else { throw XCTSkip("Only on a Mac") }
+        try start(.filled())
+        for i in 1...6 {
+            for (page, title) in [("Logs", "Session logs"), ("Settings", "Settings"), ("Snippets", "Snippets")] {
+                app.staticTexts.matching(NSPredicate(format: "label == %@", page)).firstMatch.hit(); XCTAssertTrue(isOpen(title, timeout: 4), "\(page) didn't open, round \(i)")
+                app.staticTexts.matching(NSPredicate(format: "label == 'Hosts'")).firstMatch.hit(); XCTAssertTrue(isOpen("Hosts", timeout: 4), "Hosts didn't open after \(page), round \(i)")
+                XCTAssertTrue(has("Production", timeout: 2), "Hosts is empty after \(page), round \(i)")
+            }
+        }
     }
 
     /// Both locks start when the user goes to another app, hides NET SSH or closes its window. Only on a Mac, where the app may never
@@ -147,7 +164,7 @@ final class WalkTests: ScreenTestCase {
         // No PIN: this unsigned app can't use the Mac's Keychain. The lock asks for the Mac's password, and the next start takes that away.
         func startWithLock(minutes: Int) throws {
             var v = TestVault.filled(); v.settings["autoLockMinutes"] = minutes
-            try start(v); open("Settings"); flip("Use Touch ID or Password"); XCTAssertFalse(has("NET SSH is locked", timeout: 1))
+            try start(v); open("Settings"); flip("Use Touch ID"); XCTAssertFalse(has("NET SSH is locked", timeout: 1))
         }
         for (keys, what) in [(nil, "another app in front"), ("h", "hiding the app"), ("w", "closing the window")] as [(String?, String)] {
             try startWithLock(minutes: 0); away(keys); XCTAssertTrue(has("NET SSH is locked"), "Not locked after \(what)"); keep("Mac locked - \(what)")

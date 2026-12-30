@@ -65,7 +65,13 @@ struct SplitRootView: View {
             .navigationTitle("NET SSH")
             .navigationSplitViewColumnWidth(min: 220, ideal: 260, max: 340)
         } detail: {
+            #if targetEnvironment(macCatalyst)
+            // Inside a ZStack, or a click in the sidebar sometimes left the old page on screen for many seconds (seen from Logs to
+            // Hosts, Dec 30, 2026): the split view then swaps its page itself, and loses a change that comes at a bad moment.
+            ZStack { detail }
+            #else
             detail
+            #endif
         }
         .navigationSplitViewStyle(.balanced)
     }

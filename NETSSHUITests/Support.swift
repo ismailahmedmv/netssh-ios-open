@@ -222,7 +222,8 @@ class ScreenTestCase: XCTestCase {
     }
     func flip(_ name: String, file: StaticString = #filePath, line: UInt = #line) {
         if isMac {
-            let p = NSPredicate(format: "label == %@ OR title == %@", name, name)
+            // "Use Touch ID" goes on with "or Password" on a Mac without the sensor.
+            let p = NSPredicate(format: "label == %@ OR title == %@ OR label == %@ OR title == %@", name, name, name + " or Password", name + " or Password")
             scroll(to: { any([.checkBox, .switch, .toggle]).matching(p).firstMatch }, name, file: file, line: line).hit()
             return
         }
@@ -296,11 +297,6 @@ class ScreenTestCase: XCTestCase {
         open("Hosts", file: file, line: line)
         // With large text the list may still be scrolled down.
         if split, !isMac { for _ in 0..<6 where !(app.staticTexts[name].firstMatch.exists && app.staticTexts[name].firstMatch.isHittable) { app.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.35)).press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.8))) } }
-        // On the Mac the page sometimes stays on the previous one until the mouse moves (seen after closing a sheet, Dec 30, 2026).
-        if isMac, !app.buttons.matching(NSPredicate(format: "label CONTAINS %@", name)).firstMatch.waitForExistence(timeout: 5) {
-            keep("late page: \(name)")
-            app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.6)).scroll(byDeltaX: 0, deltaY: -1)
-        }
         row(name, file: file, line: line).hit()
         XCTAssertTrue(isOpen(name), "The group \(name) didn't open", file: file, line: line)
     }
@@ -351,7 +347,7 @@ extension XCUIElement {
     /// A tap, or a click on a Mac, where a tap does nothing. Nothing if the element is gone: its test has failed already.
     func hit() {
         #if targetEnvironment(macCatalyst)
-        if exists { click() }
+        if waitForExistence(timeout: 5) { click() }   // a form that is just opening may not be there yet
         #else
         tap()
         #endif
@@ -362,6 +358,16 @@ extension XCUIElement {
         if exists { rightClick() }
         #else
         press(forDuration: 1.2)
+        #endif
+    }
+}
+
+extension XCUICoordinate {
+    func tapOrClick() {
+        #if targetEnvironment(macCatalyst)
+        click()
+        #else
+        tap()
         #endif
     }
 }

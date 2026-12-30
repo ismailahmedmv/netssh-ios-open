@@ -90,6 +90,7 @@ if [ "${GITHUB_ACTIONS:-}" = true ]; then
   (while sleep 30; do
     pid=$(pgrep -x "NET SSH" | tail -1) || continue
     echo "$(date -u +%T) load $(sysctl -n vm.loadavg) app $(ps -o %cpu=,rss= -p "$pid")" >> "$OUT/busy.txt"
+    [ "$DEVICE" != mac ] || sample "$pid" 2 -mayDie -file "$OUT/sample $(date -u +%H.%M.%S).txt" > /dev/null 2>&1 || true
   done) & BUSY=$!
 fi
 xcodebuild test-without-building -xctestrun "$RUN" -destination "$DEST" "${T[@]}" -resultBundlePath "$RESULT" > "$OUT/xcodebuild.log" 2>&1 || fail=1

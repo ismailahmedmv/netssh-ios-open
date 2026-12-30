@@ -130,17 +130,29 @@ final class WalkTests: ScreenTestCase {
         openGroup("Production"); XCTAssertTrue(has("Web Server"))
     }
 
-    /// A click in the sidebar shows its page at once. On the Mac the old page sometimes stayed.
+    /// A click in the sidebar shows its page at once. On the Mac the old page sometimes stayed. Notes what brought the new page up.
     func testMacPages() throws {
         guard isMac else { throw XCTSkip("Only on a Mac") }
         try start(.filled())
-        for i in 1...6 {
-            for (page, title) in [("Logs", "Session logs"), ("Settings", "Settings"), ("Snippets", "Snippets")] {
-                app.staticTexts.matching(NSPredicate(format: "label == %@", page)).firstMatch.hit(); XCTAssertTrue(isOpen(title, timeout: 4), "\(page) didn't open, round \(i)")
-                app.staticTexts.matching(NSPredicate(format: "label == 'Hosts'")).firstMatch.hit(); XCTAssertTrue(isOpen("Hosts", timeout: 4), "Hosts didn't open after \(page), round \(i)")
-                XCTAssertTrue(has("Production", timeout: 2), "Hosts is empty after \(page), round \(i)")
+        RunLoop.current.run(until: Date() + 45)   // shows in busy.txt what the app does when nobody asks it anything
+        var late: [String] = []
+        let pages = [("Logs", "Session logs"), ("Hosts", "Hosts"), ("Settings", "Settings"), ("Hosts", "Hosts"), ("Snippets", "Snippets"), ("Keychain", "Keychain")]
+        for i in 1...4 {
+            for (page, title) in pages {
+                app.staticTexts.matching(NSPredicate(format: "label == %@", page)).firstMatch.hit()
+                RunLoop.current.run(until: Date() + 1.5)
+                if isOpen(title, timeout: 0) { continue }
+                var how = "after 5 more seconds without a question"
+                RunLoop.current.run(until: Date() + 5)
+                if !isOpen(title, timeout: 0) {
+                    how = "when the mouse moved"; app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.9)).moveMouse(); RunLoop.current.run(until: Date() + 1)
+                    if !isOpen(title, timeout: 0) { how = isOpen(title, timeout: 20) ? "after the mouse moved and up to 20 seconds" : "never" }
+                }
+                late.append("round \(i), \(page): \(how)")
             }
         }
+        keep(text: late.joined(separator: "\n") + "\n", "late pages")
+        XCTAssertEqual(late, [])
     }
 
     /// Both locks start when the user goes to another app, hides NET SSH or closes its window. Only on a Mac, where the app may never

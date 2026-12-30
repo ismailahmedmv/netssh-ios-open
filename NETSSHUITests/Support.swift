@@ -363,6 +363,11 @@ extension XCUIElement {
 }
 
 extension XCUICoordinate {
+    func moveMouse() {
+        #if targetEnvironment(macCatalyst)
+        hover()
+        #endif
+    }
     func tapOrClick() {
         #if targetEnvironment(macCatalyst)
         click()

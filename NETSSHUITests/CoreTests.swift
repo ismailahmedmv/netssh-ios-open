@@ -255,10 +255,13 @@ final class CoreTests: ScreenTestCase {
         if allow.waitForExistence(timeout: 4) { keep("May the app use Face ID"); allow.hit() }
         eventually("Face ID opens the session", timeout: 40) {
             // A match that comes before iOS looks for a face counts as a failed try, and then the app waits for a tap.
-            let again = app.buttons["Unlock with Face ID"].firstMatch
+            // The simulated iPad has Touch ID instead.
+            let again = app.buttons.matching(NSPredicate(format: "label IN %@", ["Unlock with Face ID", "Unlock with Touch ID"])).firstMatch
             if again.exists, again.isEnabled, again.isHittable || inSight(again) { again.hit() }
             RunLoop.current.run(until: Date() + 2)
-            CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(), CFNotificationName("com.apple.BiometricKit_Sim.pearl.match" as CFString), nil, nil, true)
+            for sensor in ["pearl", "fingerTouch"] {
+                CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(), CFNotificationName("com.apple.BiometricKit_Sim.\(sensor).match" as CFString), nil, nil, true)
+            }
             RunLoop.current.run(until: Date() + 2)
             return !app.staticTexts["Session locked"].exists
         }

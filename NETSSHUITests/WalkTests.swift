@@ -93,7 +93,9 @@ final class WalkTests: ScreenTestCase {
         pick("Dracula", in: "Theme"); pick("vt100", in: "Emulation Type")
         flip("Use Bright Colors for Bold Text")
         if isMac {   // its arrows have no name, and the row is one text
-            let t = scroll(to: { app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Back Buffer'")).firstMatch }, "Back Buffer"), w = app.windows.firstMatch
+            let t = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Back Buffer'")).firstMatch, w = app.windows.firstMatch
+            for _ in 0..<6 where !(t.exists && t.frame.midY > 100 && t.frame.maxY < w.frame.maxY - 20) { swipeUpInForm() }
+            XCTAssertTrue(t.exists, "Back Buffer isn't in Settings")
             w.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0)).withOffset(CGVector(dx: w.frame.width - 50, dy: t.frame.midY - 5 - w.frame.minY)).tapOrClick()
         } else { scroll(to: { app.buttons["Increment"].firstMatch }, "Back Buffer").hit() }
         pick("Sound", in: "Bell")
@@ -149,6 +151,19 @@ final class WalkTests: ScreenTestCase {
                     if !isOpen(title, timeout: 0) { how = isOpen(title, timeout: 20) ? "after the mouse moved and up to 20 seconds" : "never" }
                 }
                 late.append("round \(i), \(page): \(how)")
+            }
+        }
+        // Two clicks in a row: the second page is what must be left on screen.
+        for i in 1...4 {
+            let a = app.staticTexts.matching(NSPredicate(format: "label == 'Logs'")).firstMatch, b = app.staticTexts.matching(NSPredicate(format: "label == 'Hosts'")).firstMatch
+            let f = [a.frame, b.frame], w = app.windows.firstMatch, o = w.frame.origin
+            let points = f.map { w.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0)).withOffset(CGVector(dx: $0.midX - o.x, dy: $0.midY - o.y)) }
+            for p in points { p.tapOrClick() }
+            RunLoop.current.run(until: Date() + 5)
+            if !isOpen("Hosts", timeout: 0) {
+                points[1].withOffset(CGVector(dx: 400, dy: 300)).moveMouse(); RunLoop.current.run(until: Date() + 1)
+                late.append("two clicks \(i): " + (isOpen("Hosts", timeout: 0) ? "when the mouse moved" : isOpen("Hosts", timeout: 20) ? "up to 20 seconds later" : "never"))
+                keep("two clicks \(i)"); app.staticTexts["Snippets"].firstMatch.hit(); _ = isOpen("Snippets")
             }
         }
         keep(text: late.joined(separator: "\n") + "\n", "late pages")

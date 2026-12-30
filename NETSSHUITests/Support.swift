@@ -166,7 +166,7 @@ class ScreenTestCase: XCTestCase {
     func field(_ name: String, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
         let p = NSPredicate(format: "placeholderValue == %@ OR label == %@", name, name)
         for _ in 0..<5 {
-            let keyboard = app.keyboards.firstMatch.exists, end = isMac ? .infinity : bottom
+            let keyboard = app.keyboards.firstMatch.exists, end = bottom
             var hidden = false
             for q in [app.textFields.matching(p), app.secureTextFields.matching(p)] {
                 for e in q.allElementsBoundByIndex where e.exists {
@@ -186,12 +186,13 @@ class ScreenTestCase: XCTestCase {
     /// Where the visible part of a page ends: at the bottom of the screen, the keyboard, or the buttons fixed above them. What is
     /// behind those buttons counts as "hittable", but a tap there presses the button.
     private var bottom: CGFloat {
-        var y = app.frame.maxY - 40
+        let screen = isMac ? app.windows.firstMatch.frame : app.frame
+        var y = screen.maxY - (isMac ? 5 : 40)
         // On iPad the suggestions above the keys aren't part of the keyboard's frame.
         if app.keyboards.firstMatch.exists { y = min(y, app.keyboards.firstMatch.frame.minY - (split ? app.frame.height * 0.09 : 0)) }
         let tabs = app.tabBars.firstMatch
         if tabs.exists, tabs.isHittable, tabs.frame.minY > app.frame.height / 2 { y = min(y, tabs.frame.minY) }
-        for b in ["Save and Connect", "Save"].map({ app.buttons[$0].firstMatch }) where b.exists && b.frame.minY > app.frame.height * 0.3 { y = min(y, b.frame.minY) }
+        for b in ["Save and Connect", "Save"].map({ app.buttons[$0].firstMatch }) where b.exists && b.frame.minY > screen.height * 0.3 { y = min(y, b.frame.minY) }
         return y
     }
     /// Scrolls down until the element can be tapped.
@@ -199,7 +200,7 @@ class ScreenTestCase: XCTestCase {
     func scroll(to make: () -> XCUIElement, _ what: String, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
         for _ in 0..<14 {
             let e = make()
-            if e.exists, e.isHittable, isMac || e.frame.maxY < bottom { return e }
+            if e.exists, e.isHittable, e.frame.maxY < bottom { return e }
             swipeUpInForm()
         }
         keep("missing: \(what)")
@@ -259,7 +260,10 @@ class ScreenTestCase: XCTestCase {
                 if let side {
                     side.hit()
                     // Inside a group, the sidebar row is chosen already and does nothing.
-                    if isMac { RunLoop.current.run(until: Date() + 0.4); return }
+                    if isMac {   // the page comes a moment later, and until then the buttons of the old one are still there
+                        XCTAssertTrue(isOpen(["Logs": "Session logs", "Quick Connect": "Connections"][name] ?? name), "\(page) didn't open", file: file, line: line)
+                        RunLoop.current.run(until: Date() + 0.4); return
+                    }
                     let back = app.navigationBars.buttons["Hosts"]
                     if page == "Hosts", back.waitForExistence(timeout: 0.5), back.isHittable { back.hit() }
                     return

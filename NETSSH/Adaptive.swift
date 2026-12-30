@@ -62,7 +62,7 @@ struct SplitRootView: View {
                     row(.settings, "Settings", "gearshape.fill", .gray, 0)
                 }
             }
-            .accessibilityIdentifier("sidebar, \(selection.map { "\($0)" } ?? "nothing"), clicked \(clicked.map { "\($0)" } ?? "nothing")")   // not spoken; the screen tests compare it with the page
+            .accessibilityIdentifier("sidebar, \(selection.map { "\($0)" } ?? "nothing")")   // not spoken; the screen tests compare it with the page
             .navigationTitle("NET SSH")
             .navigationSplitViewColumnWidth(min: 220, ideal: 260, max: 340)
         } detail: {
@@ -84,15 +84,9 @@ struct SplitRootView: View {
     /// On the Mac, a click that came while the app was still busy with the one before (or with starting) marked its row, but the old page
     /// stayed until the next click (Dec 30, 2026). So a click also sets the page itself, and the page is drawn again a moment later.
     @State private var checks = 0
-    @State private var clicked: SidebarItem?
     @ViewBuilder private func clickable(_ item: SidebarItem, _ row: some View) -> some View {
         #if targetEnvironment(macCatalyst)
-        row.contentShape(Rectangle()).simultaneousGesture(TapGesture().onEnded {
-            clicked = item
-            if selection != item { selection = item }
-            // The list may still set the row clicked just before. The last click counts.
-            Task { try? await Task.sleep(for: .milliseconds(300)); if clicked == item, selection != item { selection = item } }
-        })
+        row.contentShape(Rectangle()).simultaneousGesture(TapGesture().onEnded { if selection != item { selection = item } })
         #else
         row
         #endif

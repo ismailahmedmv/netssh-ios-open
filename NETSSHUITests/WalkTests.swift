@@ -34,7 +34,9 @@ final class WalkTests: ScreenTestCase {
         eventually("The copy is deleted") { try savedList("hosts").count == 1 }
 
         // A group: add, use, delete. Its host stays.
-        plus().hit(); button("New Group").hit(); alerts.textFields.firstMatch.hit(); alerts.textFields.firstMatch.typeText("Lab"); button("Save").hit()
+        // On a Mac, + makes a new host and the arrow beside it has the rest.
+        if isMac { plus().coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5)).withOffset(CGVector(dx: 18, dy: 0)).tapOrClick() } else { plus().hit() }
+        button("New Group").hit(); alerts.textFields.firstMatch.hit(); alerts.textFields.firstMatch.typeText("Lab"); button("Save").hit()
         eventually("The group is saved") { try savedList("groups").count == 1 }
         menu("Test box", "Edit"); pick("Lab", in: "Group"); button("Save").hit()
         eventually("The host is in the group") { try savedList("hosts")[0]["groupID"] != nil }
@@ -155,7 +157,9 @@ final class WalkTests: ScreenTestCase {
         }
         // Two clicks in a row: the second page is what must be left on screen.
         for i in 1...4 {
-            let a = app.staticTexts.matching(NSPredicate(format: "label == 'Logs'")).firstMatch, b = app.staticTexts.matching(NSPredicate(format: "label == 'Hosts'")).firstMatch
+            // The row in the sidebar: the Hosts page also has a heading "Hosts".
+            func row(_ name: String) -> XCUIElement { app.staticTexts.matching(NSPredicate(format: "label == %@", name)).allElementsBoundByIndex.first { $0.frame.minX < 200 } ?? app.staticTexts[name].firstMatch }
+            let a = row("Logs"), b = row("Hosts")
             let f = [a.frame, b.frame], w = app.windows.firstMatch, o = w.frame.origin
             let points = f.map { w.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0)).withOffset(CGVector(dx: $0.midX - o.x, dy: $0.midY - o.y)) }
             for p in points { p.tapOrClick() }

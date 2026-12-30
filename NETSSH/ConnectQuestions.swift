@@ -113,10 +113,11 @@ struct Dimmed<Card: View>: View {
     @ViewBuilder let card: Card
     var body: some View {
         GeometryReader { g in
+            let tight = g.size.height < 340   // above the keyboard of an iPad or iPhone on its side
             ScrollView {
-                card.padding(18).frame(maxWidth: 380)
+                card.padding(tight ? 14 : 18).frame(maxWidth: tight ? 460 : 380)
                     .background(.regularMaterial, in: .rect(cornerRadius: 22))
-                    .padding(16).frame(maxWidth: .infinity, minHeight: g.size.height)
+                    .padding(tight ? 6 : 16).frame(maxWidth: .infinity, minHeight: g.size.height)
             }.scrollBounceBehavior(.basedOnSize)
         }
         .background(SwiftUI.Color.black.opacity(0.45).ignoresSafeArea())
@@ -157,6 +158,8 @@ struct HostKeyCard: View {
                 Button { answer(true) } label: { Text("Trust").wideLabel() }.buttonStyle(.borderedProminent)
             }
         }
+        // Nothing to type here, and on an iPad on its side the keyboard would cover the buttons. It comes back once connected.
+        .onAppear { for case let scene as UIWindowScene in UIApplication.shared.connectedScenes { for w in scene.windows { w.endEditing(true) } } }
     }
 }
 

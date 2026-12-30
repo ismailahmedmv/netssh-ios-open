@@ -81,12 +81,20 @@ class ScreenTestCase: XCTestCase {
 
     // MARK: Finding things
 
+    /// On an iPad, the test system calls everything in the terminal page unreachable, though a touch there works (Dec 30, 2026).
+    /// CoreTests therefore goes by the position, and what the touch did is checked by the steps after it.
+    static var byPosition = false
+    func inSight(_ e: XCUIElement) -> Bool {
+        guard Self.byPosition else { return false }
+        let f = e.frame, keys = app.keyboards.firstMatch
+        return f.width > 1 && app.frame.contains(CGPoint(x: f.midX, y: f.midY)) && (!keys.exists || f.midY < keys.frame.minY)
+    }
     /// The first element of these that is on screen, waiting for it.
     @discardableResult
     func find(_ query: XCUIElementQuery, _ what: String, timeout: TimeInterval = 10, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
-        let end = Date() + timeout
+        let end = Date() + timeout, strict = Date() + 3
         repeat {
-            for e in query.allElementsBoundByIndex where e.exists && e.isHittable { return e }
+            for e in query.allElementsBoundByIndex where e.exists && (e.isHittable || Date() > strict && inSight(e)) { return e }
             RunLoop.current.run(until: Date() + 0.2)
         } while Date() < end
         keep("missing: \(what)"); keep(text: app.debugDescription, "screen without \(what)")
@@ -166,11 +174,11 @@ class ScreenTestCase: XCTestCase {
     func field(_ name: String, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
         let p = NSPredicate(format: "placeholderValue == %@ OR label == %@", name, name)
         for _ in 0..<5 {
-            let keyboard = app.keyboards.firstMatch.exists, end = isMac ? .infinity : bottom
+            let keyboard = app.keyboards.firstMatch.exists, end = bottom
             var hidden = false
             for q in [app.textFields.matching(p), app.secureTextFields.matching(p)] {
                 for e in q.allElementsBoundByIndex where e.exists {
-                    if e.isHittable, e.frame.maxY < end { return e }
+                    if e.isHittable || inSight(e), e.frame.maxY < end { return e }
                     hidden = true
                 }
             }
@@ -186,11 +194,13 @@ class ScreenTestCase: XCTestCase {
     /// Where the visible part of a page ends: at the bottom of the screen, the keyboard, or the buttons fixed above them. What is
     /// behind those buttons counts as "hittable", but a tap there presses the button.
     private var bottom: CGFloat {
-        var y = app.frame.maxY - 40
-        if app.keyboards.firstMatch.exists { y = min(y, app.keyboards.firstMatch.frame.minY) }
+        let screen = isMac ? app.windows.firstMatch.frame : app.frame
+        var y = screen.maxY - (isMac ? 5 : 40)
+        // On iPad the suggestions above the keys aren't part of the keyboard's frame.
+        if app.keyboards.firstMatch.exists { y = min(y, app.keyboards.firstMatch.frame.minY - (split ? app.frame.height * 0.09 : 0)) }
         let tabs = app.tabBars.firstMatch
         if tabs.exists, tabs.isHittable, tabs.frame.minY > app.frame.height / 2 { y = min(y, tabs.frame.minY) }
-        for b in ["Save and Connect", "Save"].map({ app.buttons[$0].firstMatch }) where b.exists && b.frame.minY > app.frame.height * 0.3 { y = min(y, b.frame.minY) }
+        for b in ["Save and Connect", "Save"].map({ app.buttons[$0].firstMatch }) where b.exists && b.frame.minY > screen.height * 0.3 { y = min(y, b.frame.minY) }
         return y
     }
     /// Scrolls down until the element can be tapped.
@@ -198,7 +208,7 @@ class ScreenTestCase: XCTestCase {
     func scroll(to make: () -> XCUIElement, _ what: String, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
         for _ in 0..<14 {
             let e = make()
-            if e.exists, e.isHittable, isMac || e.frame.maxY < bottom { return e }
+            if e.exists, e.isHittable, e.frame.maxY < bottom { return e }
             swipeUpInForm()
         }
         keep("missing: \(what)")
@@ -221,7 +231,8 @@ class ScreenTestCase: XCTestCase {
     }
     func flip(_ name: String, file: StaticString = #filePath, line: UInt = #line) {
         if isMac {
-            let p = NSPredicate(format: "label == %@ OR title == %@", name, name)
+            // "Use Touch ID" goes on with "or Password" on a Mac without the sensor.
+            let p = NSPredicate(format: "label == %@ OR title == %@ OR label == %@ OR title == %@", name, name, name + " or Password", name + " or Password")
             scroll(to: { any([.checkBox, .switch, .toggle]).matching(p).firstMatch }, name, file: file, line: line).hit()
             return
         }
@@ -249,19 +260,30 @@ class ScreenTestCase: XCTestCase {
             if isMac, page == "Hosts" { open("Logs", file: file, line: line) }   // leaves a group
             if !isMac, app.keyboards.firstMatch.exists { hideKeyboard() }   // it covers the lower half of the sidebar
             let name = page == "Connections" ? "Quick Connect" : page
-            let end = Date() + 10
+            let end = Date() + (isMac ? 10 : 60)
+            var misses = 0
             while Date() < end {
                 let side = app.staticTexts.matching(NSPredicate(format: "label == %@", name)).allElementsBoundByIndex
                     .filter { $0.exists && $0.frame.minX < 200 && $0.isHittable }.max { $0.frame.minY < $1.frame.minY }
                 if let side {
                     side.hit()
                     // Inside a group, the sidebar row is chosen already and does nothing.
-                    if isMac { RunLoop.current.run(until: Date() + 0.4); return }
+                    if isMac {   // the page comes a moment later, and until then the buttons of the old one are still there
+                        XCTAssertTrue(isOpen(["Logs": "Session logs", "Quick Connect": "Connections"][name] ?? name), "\(page) didn't open", file: file, line: line)
+                        RunLoop.current.run(until: Date() + 0.4); return
+                    }
                     let back = app.navigationBars.buttons["Hosts"]
                     if page == "Hosts", back.waitForExistence(timeout: 0.5), back.isHittable { back.hit() }
                     return
                 }
                 RunLoop.current.run(until: Date() + 0.3)
+                // With large text the sidebar is longer than the screen: look further down, then back up.
+                misses += 1
+                if !isMac, misses > 3 {
+                    let down = (misses - 4) % 14 < 6
+                    app.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: down ? 0.75 : 0.35))
+                        .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: down ? 0.35 : 0.75)))
+                }
             }
             keep("missing: \(page)"); XCTFail("“\(page)” isn't in the sidebar", file: file, line: line)
             return
@@ -337,9 +359,9 @@ extension XCUIElement {
     /// A tap, or a click on a Mac, where a tap does nothing. Nothing if the element is gone: its test has failed already.
     func hit() {
         #if targetEnvironment(macCatalyst)
-        if exists { click() }
+        if waitForExistence(timeout: 5) { click() }   // a form that is just opening may not be there yet
         #else
-        tap()
+        if ScreenTestCase.byPosition, exists, !isHittable { coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap() } else { tap() }
         #endif
     }
     /// Opens the menu of a row: a long press, or a right click.
@@ -348,6 +370,21 @@ extension XCUIElement {
         if exists { rightClick() }
         #else
         press(forDuration: 1.2)
+        #endif
+    }
+}
+
+extension XCUICoordinate {
+    func moveMouse() {
+        #if targetEnvironment(macCatalyst)
+        hover()
+        #endif
+    }
+    func tapOrClick() {
+        #if targetEnvironment(macCatalyst)
+        click()
+        #else
+        tap()
         #endif
     }
 }

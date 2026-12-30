@@ -10,6 +10,7 @@
 		2528E0146A842B3C31022DAF /* Views.swift in Sources */ = {isa = PBXBuildFile; fileRef = F420FFD448F73F37273821E4 /* Views.swift */; };
 		9A552026083BACFDA3652754 /* ConnectQuestions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3B9DA3831F6A7A97BA9FE86C /* ConnectQuestions.swift */; };
 		A6D2E9C5AE648270500A1E78 /* SessionEnd.swift in Sources */ = {isa = PBXBuildFile; fileRef = 072CF34B96534EEC4E974D7B /* SessionEnd.swift */; };
+		DEDC0AD7C647FEAACECEED41 /* AwayClock.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6C240B47504BACC4B7B82A0 /* AwayClock.swift */; };
 		DE6B83718D31F5E687964A61 /* SignIn.swift in Sources */ = {isa = PBXBuildFile; fileRef = B9EA8933A908B67CDCE227D2 /* SignIn.swift */; };
 		301096B15FA4DC2F9F8F0C67 /* HostImport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 31AA399425E6CCED9D7D76E2 /* HostImport.swift */; };
 		27E600E5DD40BA79D899300B /* KeepAlive.swift in Sources */ = {isa = PBXBuildFile; fileRef = E441DEF5958B2633D2949EDD /* KeepAlive.swift */; };
@@ -37,6 +38,7 @@
 		9AFE143C006447A621425980 /* NIOCore in Frameworks */ = {isa = PBXBuildFile; productRef = 3E918B2A9176F6DFF095DC4D /* NIOCore */; };
 		9FAA5ED0848944CC11D6ABEB /* CrashReportingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 48270686BB0F72D59BD9530B /* CrashReportingTests.swift */; };
 		15FCBBAB30996AEDA7CD0916 /* HostImportTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F285B730C0D143510582917D /* HostImportTests.swift */; };
+		BC0BAAA612741E2CC9947043 /* AwayClockTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6C8576CF7B2C3085B1C19544 /* AwayClockTests.swift */; };
 		9FC8A7E3F04D5BE429A34CA9 /* VaultCompatibilityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DB0E714D8EEC9BA78E60FA46 /* VaultCompatibilityTests.swift */; };
 		A0CA82CF0F4723D7C1D2240F /* Store.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA68D46EDC2CF4BCBCFE7790 /* Store.swift */; };
 		A1C48A2A823CED7F2151AD3C /* RemoteSwitchesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 95563C131BE45B1F4FAE90FC /* RemoteSwitchesTests.swift */; };
@@ -96,9 +98,11 @@
 		BA6E3BBCD54EFCE2481709AA /* LockCurtain.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LockCurtain.swift; sourceTree = "<group>"; };
 		C8099A16D4D06975E7F55744 /* HostCharset.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostCharset.swift; sourceTree = "<group>"; };
 		F285B730C0D143510582917D /* HostImportTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostImportTests.swift; sourceTree = "<group>"; };
+		6C8576CF7B2C3085B1C19544 /* AwayClockTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AwayClockTests.swift; sourceTree = "<group>"; };
 		DB0E714D8EEC9BA78E60FA46 /* VaultCompatibilityTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaultCompatibilityTests.swift; sourceTree = "<group>"; };
 		3B9DA3831F6A7A97BA9FE86C /* ConnectQuestions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectQuestions.swift; sourceTree = "<group>"; };
 		072CF34B96534EEC4E974D7B /* SessionEnd.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionEnd.swift; sourceTree = "<group>"; };
+		A6C240B47504BACC4B7B82A0 /* AwayClock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AwayClock.swift; sourceTree = "<group>"; };
 		B9EA8933A908B67CDCE227D2 /* SignIn.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SignIn.swift; sourceTree = "<group>"; };
 		31AA399425E6CCED9D7D76E2 /* HostImport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostImport.swift; sourceTree = "<group>"; };
 		E441DEF5958B2633D2949EDD /* KeepAlive.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeepAlive.swift; sourceTree = "<group>"; };
@@ -158,6 +162,7 @@
 				48270686BB0F72D59BD9530B /* CrashReportingTests.swift */,
 				95563C131BE45B1F4FAE90FC /* RemoteSwitchesTests.swift */,
 				F285B730C0D143510582917D /* HostImportTests.swift */,
+				6C8576CF7B2C3085B1C19544 /* AwayClockTests.swift */,
 				DB0E714D8EEC9BA78E60FA46 /* VaultCompatibilityTests.swift */,
 			);
 			path = NETSSHTests;
@@ -174,6 +179,7 @@
 				8DB67519FE3A6F9DBC0296CF /* InstallKey.swift */,
 				3B9DA3831F6A7A97BA9FE86C /* ConnectQuestions.swift */,
 				072CF34B96534EEC4E974D7B /* SessionEnd.swift */,
+				A6C240B47504BACC4B7B82A0 /* AwayClock.swift */,
 				B9EA8933A908B67CDCE227D2 /* SignIn.swift */,
 				31AA399425E6CCED9D7D76E2 /* HostImport.swift */,
 				E441DEF5958B2633D2949EDD /* KeepAlive.swift */,
@@ -375,6 +381,7 @@
 				9FAA5ED0848944CC11D6ABEB /* CrashReportingTests.swift in Sources */,
 				A1C48A2A823CED7F2151AD3C /* RemoteSwitchesTests.swift in Sources */,
 				15FCBBAB30996AEDA7CD0916 /* HostImportTests.swift in Sources */,
+				BC0BAAA612741E2CC9947043 /* AwayClockTests.swift in Sources */,
 				9FC8A7E3F04D5BE429A34CA9 /* VaultCompatibilityTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -390,6 +397,7 @@
 				56B6D2471C4F2EED22C3EC87 /* InstallKey.swift in Sources */,
 				9A552026083BACFDA3652754 /* ConnectQuestions.swift in Sources */,
 				A6D2E9C5AE648270500A1E78 /* SessionEnd.swift in Sources */,
+				DEDC0AD7C647FEAACECEED41 /* AwayClock.swift in Sources */,
 				DE6B83718D31F5E687964A61 /* SignIn.swift in Sources */,
 				301096B15FA4DC2F9F8F0C67 /* HostImport.swift in Sources */,
 				27E600E5DD40BA79D899300B /* KeepAlive.swift in Sources */,

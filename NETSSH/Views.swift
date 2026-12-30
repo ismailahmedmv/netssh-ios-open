@@ -14,7 +14,7 @@ struct NETSSHApp: App {
     /// Not a date: the user could set the clock back.
     @State var backgroundedAt: ContinuousClock.Instant?
 
-    init() { CrashReporting.apply(Vault.shared); BackupRows.removeOldFile(); SFTPModel.removeOldDownloads() }
+    init() { CrashReporting.apply(Vault.shared); BackupRows.removeOldFile(); SFTPModel.removeOldDownloads(); MacAway.shared.start() }
 
     var body: some Scene {
         WindowGroup {
@@ -598,7 +598,7 @@ struct HostEditor: View {
         NamedField(name: "Name") { TextField("Name", text: $host.label, prompt: Text("Same as the address")).focused($focus, equals: .name) }
         NamedField(name: "Port") { TextField("Port", value: $host.port, format: .number.grouping(.never)).keyboardType(.numberPad).focused($focus, equals: .port) }
         Picker("Group", selection: $host.groupID) { Text("None").tag(UUID?.none); ForEach(v.groups) { Text($0.name).tag(UUID?.some($0.id)) } }
-        NamedField(name: "Tags") { TextField("Tags", text: $tags, prompt: Text("web, production")).textInputAutocapitalization(.never).focused($focus, equals: .tags) }
+        NamedField(name: "Tags") { TextField("Tags", text: $tags, prompt: Text("web, production")).textInputAutocapitalization(.never).autocorrectionDisabled().focused($focus, equals: .tags) }
         Picker("Jump host", selection: $host.jumpHostID) { Text("None").tag(UUID?.none); ForEach(v.hosts.filter { $0.id != host.id }) { Text($0.title).tag(UUID?.some($0.id)) } }
         Picker("Startup snippet", selection: $host.startupSnippetID) { Text("None").tag(UUID?.none); ForEach(v.snippets) { Text($0.name).tag(UUID?.some($0.id)) } }
         Picker("Saved identity", selection: $host.identityID) { Text("None").tag(UUID?.none); ForEach(v.identities) { Text($0.label).tag(UUID?.some($0.id)) } }
@@ -828,7 +828,7 @@ struct IdentityEditor: View {
         NavigationStack {
             Form {
                 TextField("Label", text: $identity.label)
-                TextField("Username", text: $identity.username).textInputAutocapitalization(.never)
+                TextField("Username", text: $identity.username).textInputAutocapitalization(.never).autocorrectionDisabled()
                 SecureField("Password", text: $password)
                 Picker("Key", selection: $identity.keyID) { Text("None").tag(UUID?.none); ForEach(v.keys) { Text($0.label).tag(UUID?.some($0.id)) } }
             }
@@ -950,6 +950,7 @@ struct ForwardEditor: View {
                     NamedField(name: "Destination port") { TextField("Destination port", value: $rule.destinationPort, format: .number.grouping(.never)).keyboardType(.numberPad) }
                 }
             }
+            .scrollDismissesKeyboard(Platform.isMac ? .never : .immediately)   // on an iPad on its side it covers most of the form
             .netBG().navigationTitle("Port Forwarding")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button(action: { dismiss() }) { Image(systemName: "xmark") } }
@@ -1163,7 +1164,7 @@ struct TerminalScreen: View {
         }
         .background(bg.ignoresSafeArea())
         .modifier(TerminalScheme(embedded: embedded))
-        .sheet(isPresented: $showSnippets) { SnippetPicker(session: session).presentationDetents([.medium, .large]) }
+        .sheet(isPresented: $showSnippets) { SnippetPicker(session: session).appData().presentationDetents([.medium, .large]) }
         .sheet(isPresented: $showSFTP) { if let c = session.client { SFTPView(client: c, server: session.host.title) } }
         .sheet(isPresented: $showAITools) { AIToolsView(host: session.host).macSheetSize() }
         .sheet(isPresented: $installKey, onDismiss: {
@@ -1174,7 +1175,7 @@ struct TerminalScreen: View {
         .onAppear {
             session.checkLock()
             session.applyAppearance()
-            if !session.locked { session.terminalView.becomeFirstResponder() }
+            if !session.locked, session.connected { session.terminalView.becomeFirstResponder() }   // before that there is nothing to type, and the keyboard would cover a question
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { session.applyAppearance() }
         }
         .onDisappear { session.noteHidden() }
@@ -1184,7 +1185,7 @@ struct TerminalScreen: View {
         }
         .onChange(of: session.locked) { _, l in
             // A locked session takes no typing, from the screen or a hardware keyboard.
-            guard l else { session.terminalView.becomeFirstResponder(); return }
+            guard l else { if session.connected { session.terminalView.becomeFirstResponder() }; return }
             session.terminalView.resignFirstResponder()
             // Its sheets would stay on top of the lock and usable.
             showSnippets = false; showSFTP = false; showAITools = false; installKey = false; editing = nil
@@ -1663,6 +1664,8 @@ struct LockView: View {
     @State var wrong = false
     @State var shake: CGFloat = 0
     @State var asking = false
+    @State var autoAsked = false
+    @ObservedObject var macAway = MacAway.shared
     @Environment(\.accessibilityReduceMotion) var reduceMotion
     /// A wait of more than a minute means the clock was moved back. It is ignored, or it could last for days.
     var waitUntil: Date? { let d = Date(timeIntervalSince1970: waitStamp); return d.timeIntervalSinceNow > 61 ? nil : d }
@@ -1684,7 +1687,13 @@ struct LockView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(.background)
-        .onAppear { if v.settings.useFaceID { faceID() } }
+        .onAppear { autoAsk() }
+        .onChange(of: macAway.away) { _, away in if !away { autoAsk() } }
+    }
+    /// Asks once on its own, but not while a Mac's user is in another app.
+    func autoAsk() {
+        guard v.settings.useFaceID, !macAway.away, !autoAsked else { return }
+        autoAsked = true; faceID()
     }
     func check(_ p: String) {
         if let w = waitUntil, w > Date() { pin = ""; return }
@@ -1700,11 +1709,12 @@ struct LockView: View {
         // One prompt at a time: a second evaluatePolicy while one is showing cancels both.
         guard !asking else { return }
         asking = true
+        MacAway.shared.questionOpens()
         let ctx = LAContext()
         // Face ID first, then the device passcode (the Mac login password on a Mac without Touch ID).
         // Face ID alone left people stuck once it locked itself out after failed scans.
         ctx.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Unlock NET SSH") { ok, _ in
-            DispatchQueue.main.async { asking = false; if ok { attempts = 0; waitStamp = 0; AppLock.shared.openedByOwner = true; locked = false } }
+            DispatchQueue.main.async { asking = false; MacAway.shared.questionClosed(ok: ok); if ok { attempts = 0; waitStamp = 0; AppLock.shared.openedByOwner = true; locked = false } }
         }
     }
 }

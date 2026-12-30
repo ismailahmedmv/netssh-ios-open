@@ -32,7 +32,7 @@ final class PictureTests: ScreenTestCase {
         continueAfterFailure = true   // one screen that doesn't open must not cost the pictures of the rest
         try start(.filled(style: style, appearance: appearance), textSize: textSize)
         let set = "\(style == "iOS 27" ? "Solid" : "Glass") \(appearance)\(textSize == nil ? "" : " large")"
-        func shot(_ name: String) { RunLoop.current.run(until: Date() + 0.4); keep("\(set) - \(name)") }
+        func shot(_ name: String) { RunLoop.current.run(until: Date() + (isMac ? 2 : 0.4)); keep("\(set) - \(name)") }
         func shots(_ name: String, _ n: Int) { for i in 1...n { shot("\(name) \(i)"); if i < n { swipeUpInForm() } } }
         let long = textSize == nil ? 1 : 2
 

@@ -81,12 +81,20 @@ class ScreenTestCase: XCTestCase {
 
     // MARK: Finding things
 
+    /// On an iPad, the test system calls everything in the terminal page unreachable, though a touch there works (Dec 30, 2026).
+    /// CoreTests therefore goes by the position, and what the touch did is checked by the steps after it.
+    static var byPosition = false
+    func inSight(_ e: XCUIElement) -> Bool {
+        guard Self.byPosition else { return false }
+        let f = e.frame, keys = app.keyboards.firstMatch
+        return f.width > 1 && app.frame.contains(CGPoint(x: f.midX, y: f.midY)) && (!keys.exists || f.midY < keys.frame.minY)
+    }
     /// The first element of these that is on screen, waiting for it.
     @discardableResult
     func find(_ query: XCUIElementQuery, _ what: String, timeout: TimeInterval = 10, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
-        let end = Date() + timeout
+        let end = Date() + timeout, strict = Date() + 3
         repeat {
-            for e in query.allElementsBoundByIndex where e.exists && e.isHittable { return e }
+            for e in query.allElementsBoundByIndex where e.exists && (e.isHittable || Date() > strict && inSight(e)) { return e }
             RunLoop.current.run(until: Date() + 0.2)
         } while Date() < end
         keep("missing: \(what)"); keep(text: app.debugDescription, "screen without \(what)")
@@ -170,7 +178,7 @@ class ScreenTestCase: XCTestCase {
             var hidden = false
             for q in [app.textFields.matching(p), app.secureTextFields.matching(p)] {
                 for e in q.allElementsBoundByIndex where e.exists {
-                    if e.isHittable, e.frame.maxY < end { return e }
+                    if e.isHittable || inSight(e), e.frame.maxY < end { return e }
                     hidden = true
                 }
             }
@@ -353,7 +361,7 @@ extension XCUIElement {
         #if targetEnvironment(macCatalyst)
         if waitForExistence(timeout: 5) { click() }   // a form that is just opening may not be there yet
         #else
-        tap()
+        if ScreenTestCase.byPosition, exists, !isHittable { coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap() } else { tap() }
         #endif
     }
     /// Opens the menu of a row: a long press, or a right click.

@@ -101,7 +101,7 @@ private struct ConnectQuestionCards: ViewModifier {
     /// After Cancel, on either question.
     let onCancel: () -> Void
     func body(content: Content) -> some View {
-        // Hidden from VoiceOver while a question is open. With .isModal on the card instead, its buttons couldn't be reached beside an iPad's sidebar.
+        // Hidden from VoiceOver while a question is open.
         content.accessibilityHidden(questions.hostKey != nil || questions.password != nil).overlay {
             if let q = questions.hostKey { Dimmed { HostKeyCard(question: q) { ok in questions.answer(trust: ok); if !ok { onCancel() } } } }
             else if let q = questions.password { Dimmed { PasswordCard(question: q, remember: questions.remember) { a in questions.answer(a); if a == nil { onCancel() } } } }

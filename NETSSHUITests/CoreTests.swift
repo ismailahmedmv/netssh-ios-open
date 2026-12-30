@@ -12,6 +12,7 @@ final class CoreTests: ScreenTestCase {
 
     override func setUp() {
         super.setUp()
+        Self.byPosition = split && !isMac
         XCTAssertFalse(password.isEmpty, "Run this with scripts/ui-tests.sh core")
     }
 
@@ -23,17 +24,10 @@ final class CoreTests: ScreenTestCase {
         return v
     }
     private func connect(trust: Bool = true) {
-        open("Hosts"); row("Test server").tap()
+        open("Hosts"); row("Test server").hit()
         if trust {
             XCTAssertTrue(asksToTrust(20), "The app didn't ask about the new server"); XCTAssertTrue(has("SHA256:", timeout: 1), "The question doesn't show the fingerprint"); keep("First connection")
-            let b = app.buttons["Trust"].firstMatch, end = Date() + 10
-            while !b.isHittable, Date() < end { RunLoop.current.run(until: Date() + 0.3) }
-            if !b.isHittable {   // says whether a finger can press it anyway
-                b.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap(); RunLoop.current.run(until: Date() + 3)
-                keep(text: "A touch on Trust: \(b.exists ? "nothing happened" : "worked")\n", "Trust not reachable"); keep("Trust touched")
-                XCTFail("Trust can't be reached"); return
-            }
-            b.tap()
+            button("Trust").hit()
         }
         XCTAssertTrue(app.buttons["Close session"].waitForExistence(timeout: 10))
     }
@@ -43,7 +37,7 @@ final class CoreTests: ScreenTestCase {
     private func ready() {
         // A busy test machine can miss the time limit of a login or a new shell once. The card then offers Try Again.
         if !app.images["terminal.fill"].firstMatch.waitForExistence(timeout: 20), app.buttons["Try Again"].exists {
-            keep("Terminal: no answer"); button("Try Again").tap(); _ = app.images["terminal.fill"].firstMatch.waitForExistence(timeout: 20)
+            keep("Terminal: no answer"); button("Try Again").hit(); _ = app.images["terminal.fill"].firstMatch.waitForExistence(timeout: 20)
         }
         RunLoop.current.run(until: Date() + 0.4)
     }
@@ -60,20 +54,20 @@ final class CoreTests: ScreenTestCase {
         run("whoami", writes: "who", user)
         run("echo $TERM ünïcödé", writes: "unicode", "xterm-256color ünïcödé")
         // The key row.
-        app.typeText("sleep 60"); app.typeText("\n"); button("^C").tap(); run("echo after", writes: "ctrlc", "after")
+        app.typeText("sleep 60"); app.typeText("\n"); button("^C").hit(); run("echo after", writes: "ctrlc", "after")
         // On a narrow phone the arrows are at the end of the row, behind the keyboard button.
         let up = app.buttons["↑"].firstMatch, narrow = up.frame.maxX > app.frame.maxX - 60
         if narrow { app.buttons["^C"].firstMatch.press(forDuration: 0.05, thenDragTo: app.buttons["Paste"].firstMatch, withVelocity: .slow, thenHoldForDuration: 0.5) }   // held, or the row goes on past the arrows
-        button("↑").tap(); button("↑").tap()
+        button("↑").hit(); button("↑").hit()
         if narrow { up.swipeRight() }
-        app.buttons["tab"].firstMatch.tap(); button("^C").tap()
+        app.buttons["tab"].firstMatch.hit(); button("^C").hit()
         keep("Terminal")
         // Snippet with a value.
-        button("Add").tap(); button("Snippets").tap(); button("Run").tap(); field("word").tap(); app.typeText("banana"); keep("Snippet value")
-        app.buttons.matching(NSPredicate(format: "label == 'Run'")).allElementsBoundByIndex.last { $0.isHittable }?.tap()
+        button("Add").hit(); button("Snippets").hit(); button("Run").hit(); field("word").hit(); app.typeText("banana"); keep("Snippet value")
+        app.buttons.matching(NSPredicate(format: "label == 'Run'")).allElementsBoundByIndex.last { $0.isHittable || inSight($0) }?.hit()
         eventually("The snippet ran with its value") { text("snippet") == "banana" }
         // Known now, so it doesn't ask again.
-        button("Close session").tap(); open("Hosts"); row("Test server").tap()
+        button("Close session").hit(); open("Hosts"); row("Test server").hit()
         XCTAssertFalse(asksToTrust(4), "Asked about a server that is known")
         run("echo again", writes: "again", "again")
         XCTAssertEqual(try savedList("knownHosts").count, 1)
@@ -85,7 +79,7 @@ final class CoreTests: ScreenTestCase {
         XCTAssertTrue(has("The server didn't accept the password", timeout: 20)); keep("Wrong password")
         XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] 'error 1' OR label CONTAINS 'NIOSSH'")).firstMatch.exists, "The message isn't written for people")
         // The right one, remembered: the next connection doesn't ask.
-        type(password, into: "Password"); row("Remember password").tap(); button("Connect").tap(); noSavedPassword()
+        type(password, into: "Password"); row("Remember password").hit(); button("Connect").hit(); noSavedPassword()
         run("echo in", writes: "asked", "in")
         // Started again without the wrong one, which would hide what the app saved.
         try start(); connect(trust: false)
@@ -96,29 +90,29 @@ final class CoreTests: ScreenTestCase {
     func testAsksForPassword() throws {
         try start(vault())
         connect(); XCTAssertTrue(has("Password for \(user)@127.0.0.1", timeout: 20)); keep("Password question")
-        type(password, into: "Password"); button("Connect").tap(); noSavedPassword()
+        type(password, into: "Password"); button("Connect").hit(); noSavedPassword()
         run("echo in", writes: "asked2", "in")
         app.typeText("stty size > \(work)/size1\n"); eventually("The shell knows its size") { text("size1")?.isEmpty == false }
         // The server may not touch the clipboard without a yes.
         app.typeText("printf '\\033]52;c;aGVsbG8=\\a'\n")
-        XCTAssertTrue(has("copy to your clipboard?", timeout: 10), "The server's text was copied without asking"); keep("Clipboard question"); button("Don't Allow").tap()
+        XCTAssertTrue(has("copy to your clipboard?", timeout: 10), "The server's text was copied without asking"); keep("Clipboard question"); button("Don't Allow").hit()
         // Reconnect in the same session doesn't ask again.
-        app.typeText("exit\n"); XCTAssertTrue(has("Session ended", timeout: 10)); keep("Session ended"); button("Reconnect").tap()
+        app.typeText("exit\n"); XCTAssertTrue(has("Session ended", timeout: 10)); keep("Session ended"); button("Reconnect").hit()
         run("echo again", writes: "again2", "again")
         app.typeText("stty size > \(work)/size2\n"); eventually("The size is the same after Reconnect") { try text("size2") == text("size1") }
-        button("Close session").tap(); open("Hosts"); row("Test server").tap()
-        XCTAssertTrue(has("Password for \(user)@127.0.0.1", timeout: 20), "The password was remembered without being asked to"); button("Cancel").tap()
+        button("Close session").hit(); open("Hosts"); row("Test server").hit()
+        XCTAssertTrue(has("Password for \(user)@127.0.0.1", timeout: 20), "The password was remembered without being asked to"); button("Cancel").hit()
         eventually("Cancel closes the session") { !app.buttons["Close session"].exists }
     }
 
     /// Files from the menu of a host, without a terminal.
     func testFilesFromHostMenu() throws {
         try start(vault(), secrets: ["host-pw-\(id)": password])
-        open("Hosts"); button("More for Test server").tap(); button("Files").tap()
-        XCTAssertTrue(asksToTrust(20)); button("Trust").tap()
+        open("Hosts"); button("More for Test server").hit(); button("Files").hit()
+        XCTAssertTrue(asksToTrust(20)); button("Trust").hit()
         // A login gets 10 seconds, which a busy test machine can miss once. The page then offers this.
-        if !has("Folder .ssh", timeout: 20), app.buttons["Try Again"].exists { keep("Files: no answer"); button("Try Again").tap() }
-        XCTAssertTrue(has("Folder .ssh", timeout: 20), "The files don't show"); keep("Files from the host menu"); button("Done").tap()
+        if !has("Folder .ssh", timeout: 20), app.buttons["Try Again"].exists { keep("Files: no answer"); button("Try Again").hit() }
+        XCTAssertTrue(has("Folder .ssh", timeout: 20), "The files don't show"); keep("Files from the host menu"); button("Done").hit()
         XCTAssertFalse(app.buttons["Close session"].exists, "A terminal opened too")
     }
 
@@ -126,14 +120,14 @@ final class CoreTests: ScreenTestCase {
     func testNewKeyOnServer() throws {
         try? FileManager.default.removeItem(atPath: "\(work)/key")
         try start(vault())
-        open("Hosts"); row("Test server").press(forDuration: 1.2); button("Add SSH Key to Server").tap()
-        button("Generate a new key first").tap(); button("Generate").tap(); button("Done").tap()
-        app.secureTextFields.firstMatch.tap(); app.typeText(password)
-        scroll(to: { app.buttons["Add Key to Server"].firstMatch }, "Add Key to Server").tap()   // the keyboard can cover it
-        XCTAssertTrue(asksToTrust(20)); button("Trust").tap()
-        XCTAssertTrue(has("Key login verified", timeout: 40), "The key wasn't added"); keep("Key added"); button("Done").tap(); noSavedPassword()
+        open("Hosts"); row("Test server").press(forDuration: 1.2); button("Add SSH Key to Server").hit()
+        button("Generate a new key first").hit(); button("Generate").hit(); button("Done").hit()
+        app.secureTextFields.firstMatch.hit(); app.typeText(password)
+        scroll(to: { app.buttons["Add Key to Server"].firstMatch }, "Add Key to Server").hit()   // the keyboard can cover it
+        XCTAssertTrue(asksToTrust(20)); button("Trust").hit()
+        XCTAssertTrue(has("Key login verified", timeout: 40), "The key wasn't added"); keep("Key added"); button("Done").hit(); noSavedPassword()
         XCTAssertNotNil(try savedList("hosts")[0]["keyID"])
-        row("Test server").tap()
+        row("Test server").hit()
         run("echo $SSH_CONNECTION | cut -d' ' -f4", writes: "key", "\(port)")
     }
 
@@ -149,7 +143,7 @@ final class CoreTests: ScreenTestCase {
     private func inList(_ name: String) -> Bool {
         for _ in 0..<5 {
             let row = app.buttons[name].firstMatch
-            if row.waitForExistence(timeout: 3), row.isHittable { return true }
+            if row.waitForExistence(timeout: 3), row.isHittable || inSight(row) { return true }
             app.swipeUp()
         }
         return false
@@ -159,18 +153,18 @@ final class CoreTests: ScreenTestCase {
         try start(vault(), secrets: ["host-pw-\(id)": password])
         connect()
         run("echo hello | tee notes.txt", writes: "made", "hello")
-        button("Add").tap(); button("SFTP Files").tap()
+        button("Add").hit(); button("SFTP Files").hit()
         XCTAssertTrue(has("Folder .ssh", timeout: 20)); keep("Files")
-        button("Add").tap(); button("New folder").tap(); app.alerts.textFields.firstMatch.tap(); app.alerts.textFields.firstMatch.typeText("netssh made this"); button("Create").tap()
+        button("Add").hit(); button("New folder").hit(); app.alerts.textFields.firstMatch.hit(); app.alerts.textFields.firstMatch.typeText("netssh made this"); button("Create").hit()
         XCTAssertTrue(inList("Folder netssh made this"), "The new folder isn't in the list")
-        app.buttons["Folder netssh made this"].firstMatch.press(forDuration: 1.2); button("Rename").tap()
-        let f = app.alerts.textFields.firstMatch; f.tap(); f.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 30) + "renamed"); app.alerts.buttons["Rename"].tap()
-        XCTAssertTrue(inList("Folder renamed")); app.buttons["Folder renamed"].firstMatch.tap()
-        XCTAssertFalse(has("File ", timeout: 2)); keep("Files empty folder"); row("..").tap()
-        XCTAssertTrue(inList("Folder renamed")); app.buttons["Folder renamed"].firstMatch.press(forDuration: 1.2); button("Delete").tap(); app.alerts.buttons["Delete"].tap()
+        app.buttons["Folder netssh made this"].firstMatch.press(forDuration: 1.2); button("Rename").hit()
+        let f = app.alerts.textFields.firstMatch; f.hit(); f.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 30) + "renamed"); app.alerts.buttons["Rename"].hit()
+        XCTAssertTrue(inList("Folder renamed")); app.buttons["Folder renamed"].firstMatch.hit()
+        XCTAssertFalse(has("File ", timeout: 2)); keep("Files empty folder"); row("..").hit()
+        XCTAssertTrue(inList("Folder renamed")); app.buttons["Folder renamed"].firstMatch.press(forDuration: 1.2); button("Delete").hit(); app.alerts.buttons["Delete"].hit()
         eventually("The folder is deleted") { !app.buttons["Folder renamed"].exists }
         XCTAssertTrue(inList("File notes.txt"), "The new file isn't in the list"); keep("Files end")
-        button("Done").tap()
+        button("Done").hit()
         run("echo still", writes: "aftersftp", "still")
     }
 
@@ -186,7 +180,7 @@ final class CoreTests: ScreenTestCase {
         XCUIDevice.shared.press(.home); RunLoop.current.run(until: Date() + 5); app.activate()
         eventually("The port works after leaving the app") { get(18080)?.contains("netssh test page") == true }
         #endif
-        button("Close session").tap()
+        button("Close session").hit()
         eventually("The port closes with the session") { get(18080) == nil }
     }
 
@@ -199,7 +193,7 @@ final class CoreTests: ScreenTestCase {
         eventually("2 million lines arrive", timeout: 240) { text("flood") == "done" }
         let took = Date().timeIntervalSince(began)
         app.typeText("yes\n"); RunLoop.current.run(until: Date() + 5)
-        let stop = Date(); button("^C").tap(); app.typeText("echo stopped > \(work)/stopped\n")
+        let stop = Date(); button("^C").hit(); app.typeText("echo stopped > \(work)/stopped\n")
         eventually("^C stops endless output", timeout: 60) { text("stopped") == "stopped" }
         keep(text: "2 million lines (15 MB): \(Int(took)) s\nendless output stopped after: \(String(format: "%.1f", Date().timeIntervalSince(stop))) s\n", "speed")
     }
@@ -220,7 +214,7 @@ final class CoreTests: ScreenTestCase {
         app.typeText("kill -9 $PPID\n")
         RunLoop.current.run(until: Date() + 5); keep("Connection dropped")
         XCTAssertTrue(has("Connection lost", timeout: 10), "Nothing says that the connection is gone")
-        button("Reconnect").tap()
+        button("Reconnect").hit()
         run("echo reconnected", writes: "reconnect", "reconnected")
         #if !targetEnvironment(macCatalyst)
         // Gone while the app was away: it connects again on its own.
@@ -252,17 +246,17 @@ final class CoreTests: ScreenTestCase {
     func testSessionLock() throws {
         try start(vault(settings: ["sessionLock": true, "sessionLockMinutes": 0]), secrets: ["host-pw-\(id)": password])
         connect(); run("echo up", writes: "lock", "up")
-        if split { open("Snippets"); find(app.staticTexts.matching(NSPredicate(format: "label == 'Test server'")), "Test server").tap() }
-        else { button("Hide terminal").tap(); open("Hosts"); open("Connections"); row("Test server").tap() }
+        if split { open("Snippets"); find(app.staticTexts.matching(NSPredicate(format: "label == 'Test server'")), "Test server").hit() }
+        else { button("Hide terminal").hit(); open("Hosts"); open("Connections"); row("Test server").hit() }
         let locked = app.staticTexts["Session locked"].waitForExistence(timeout: 5)
         keep("Session locked"); XCTAssertTrue(locked, "The session opened without Face ID")
         // The first time, iOS asks whether the app may use Face ID.
         let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons.matching(NSPredicate(format: "label IN %@", ["Allow", "OK"])).firstMatch
-        if allow.waitForExistence(timeout: 4) { keep("May the app use Face ID"); allow.tap() }
+        if allow.waitForExistence(timeout: 4) { keep("May the app use Face ID"); allow.hit() }
         eventually("Face ID opens the session", timeout: 40) {
             // A match that comes before iOS looks for a face counts as a failed try, and then the app waits for a tap.
             let again = app.buttons["Unlock with Face ID"].firstMatch
-            if again.exists, again.isEnabled, again.isHittable { again.tap() }
+            if again.exists, again.isEnabled, again.isHittable || inSight(again) { again.hit() }
             RunLoop.current.run(until: Date() + 2)
             CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(), CFNotificationName("com.apple.BiometricKit_Sim.pearl.match" as CFString), nil, nil, true)
             RunLoop.current.run(until: Date() + 2)

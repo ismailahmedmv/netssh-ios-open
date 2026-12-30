@@ -950,6 +950,7 @@ struct ForwardEditor: View {
                     NamedField(name: "Destination port") { TextField("Destination port", value: $rule.destinationPort, format: .number.grouping(.never)).keyboardType(.numberPad) }
                 }
             }
+            .scrollDismissesKeyboard(Platform.isMac ? .never : .immediately)   // on an iPad on its side it covers most of the form
             .netBG().navigationTitle("Port Forwarding")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button(action: { dismiss() }) { Image(systemName: "xmark") } }

@@ -598,7 +598,7 @@ struct HostEditor: View {
         NamedField(name: "Name") { TextField("Name", text: $host.label, prompt: Text("Same as the address")).focused($focus, equals: .name) }
         NamedField(name: "Port") { TextField("Port", value: $host.port, format: .number.grouping(.never)).keyboardType(.numberPad).focused($focus, equals: .port) }
         Picker("Group", selection: $host.groupID) { Text("None").tag(UUID?.none); ForEach(v.groups) { Text($0.name).tag(UUID?.some($0.id)) } }
-        NamedField(name: "Tags") { TextField("Tags", text: $tags, prompt: Text("web, production")).textInputAutocapitalization(.never).focused($focus, equals: .tags) }
+        NamedField(name: "Tags") { TextField("Tags", text: $tags, prompt: Text("web, production")).textInputAutocapitalization(.never).autocorrectionDisabled().focused($focus, equals: .tags) }
         Picker("Jump host", selection: $host.jumpHostID) { Text("None").tag(UUID?.none); ForEach(v.hosts.filter { $0.id != host.id }) { Text($0.title).tag(UUID?.some($0.id)) } }
         Picker("Startup snippet", selection: $host.startupSnippetID) { Text("None").tag(UUID?.none); ForEach(v.snippets) { Text($0.name).tag(UUID?.some($0.id)) } }
         Picker("Saved identity", selection: $host.identityID) { Text("None").tag(UUID?.none); ForEach(v.identities) { Text($0.label).tag(UUID?.some($0.id)) } }
@@ -828,7 +828,7 @@ struct IdentityEditor: View {
         NavigationStack {
             Form {
                 TextField("Label", text: $identity.label)
-                TextField("Username", text: $identity.username).textInputAutocapitalization(.never)
+                TextField("Username", text: $identity.username).textInputAutocapitalization(.never).autocorrectionDisabled()
                 SecureField("Password", text: $password)
                 Picker("Key", selection: $identity.keyID) { Text("None").tag(UUID?.none); ForEach(v.keys) { Text($0.label).tag(UUID?.some($0.id)) } }
             }
